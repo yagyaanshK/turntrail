@@ -62,7 +62,7 @@ not put there last. Restarting it, or reloading the editor window that hosts it,
 another account is active.
 
 **Linux and Windows only for now.** Turntrail reads a client's home and start time from `/proc` on
-Linux, and from the running process itself on Windows (added after 0.18.39). If security software or
+Linux, and from the running process itself on Windows (added in 0.18.40). If security software or
 policy stops that read, the client blocks the renewal. Reading them on macOS is not built yet, so
 there every client of the provider must still be stopped before an inactive account is renewed.
 
