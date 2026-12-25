@@ -379,8 +379,8 @@ revoked or renewed elsewhere while its access-token JWT has not reached its loca
 guarded Codex clients are running, a still-valid access token is checked against the usage endpoint
 without spending the refresh token. When no client is running, Turntrail renews the incoming login
 instead. An expired or rejected access token needs that renewal, so no running client may hold the
-incoming login: a write-back guard is not a lock. On Linux, clients started since the last switch
-away from that account do not count; on Windows and macOS every client must stop first. A passing
+incoming login: a write-back guard is not a lock. On Linux and Windows, clients started since the
+last switch away from that account do not count; on macOS every client must stop first. A passing
 access-token check does not guarantee that OpenAI will accept the next renewal. A usage-endpoint `401` is shown as needing repair, with a **Repair
 login** button. It runs the one renewal maintenance would, for that account only, through the same
 per-account lock and renewal log. The renewal either brings the login back or turns the card into

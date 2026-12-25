@@ -43,11 +43,14 @@ open may keep using the previous account until it is restarted.
 The guard protects the login file, not the refresh token itself: a running client could still spend
 the same single-use token. Renewing a saved login, including when a switch has to renew the incoming
 account first, therefore requires that no running client of that provider can hold it, guarded or
-not. On Linux, Turntrail reads each client's home and start time from `/proc` and accepts only a
+not. Turntrail reads each client's home and start time, from `/proc` on Linux and from the process's
+own parameters on Windows, and accepts only a
 client in another managed account's home, or one in the default home that started after Turntrail
 switched to the account now there, with this login not seen there since (or where Turntrail never
 switched and never saw it). Anything else, or anything it cannot read, blocks. Turntrail does not
-read those facts on Windows and macOS yet, so there every client of the provider must stop. Renewing
+read those facts on macOS yet, so there every client of the provider must stop. The Windows read uses
+a PowerShell helper that opens only that provider's processes, with query and read access. It
+returns only `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `USERPROFILE`, never the rest of the environment. Renewing
 an active account's login or deleting its live credential always requires that.
 
 The Windows Codex app is hosted by `ChatGPT.exe`; Turntrail classifies that executable as Codex only

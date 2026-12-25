@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,9 +11,10 @@ import {
   readRenewals, renewalJournalPath, restoreClaudeBackup, restoreCodexBackup, syncActiveClaudeAccount,
   syncActiveCodexAccount, updateAccount, writeClaudeCredential
 } from '../src/index.js';
+import { inspectClients } from '../src/accounts/processes.js';
 
 // Which running clients stop an idle account's login from being renewed. Only
-// synthetic tokens, isolated homes and a made-up /proc.
+// synthetic tokens, isolated homes, and a made-up /proc or Windows process reader.
 
 const HOUR = 3600_000;
 const UPTIME = 1_000_000;
@@ -45,13 +48,17 @@ const providers = {
   }
 };
 
-for (const [name, provider] of Object.entries(providers)) {
+for (const platform of ['linux', 'win32']) for (const [name, provider] of Object.entries(providers)) {
   // An expired `idle` account, and `live` signed in to the default home.
   async function setup(t, { idle = {}, live = { lastUsedAt: ago(5) }, idleExpiresIn = -1 } = {}) {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'turntrail-idle-login-'));
     t.after(() => fs.rm(home, { recursive: true, force: true }));
     const stock = path.join(home, `stock-${name}`);
-    const options = { home, platform: 'linux', procRoot: path.join(home, 'proc'),
+    const windows = new Map();
+    const options = { home, platform, windows,
+      ...(platform === 'win32'
+        ? { windowsClients: async (pids) => pids.map((pid) => windows.get(pid)).filter(Boolean) }
+        : { procRoot: path.join(home, 'proc') }),
       defaultCodexHome: stock, defaultClaudeHome: stock, agentProcesses: [], requests: [] };
     options.fetch = async (url, request) => {
       options.requests.push(String(request?.body || ''));
@@ -71,6 +78,10 @@ for (const [name, provider] of Object.entries(providers)) {
   async function run(options, pid, { startedHoursAgo = 1, env = {}, unreadable = false } = {}) {
     options.agentProcesses.push({ pid, name, executablePath: `/synthetic/${name}` });
     if (unreadable) return;
+    if (platform === 'win32') {
+      options.windows.set(pid, { pid, env, userHome: env.HOME, startedAt: Date.now() - startedHoursAgo * HOUR });
+      return;
+    }
     const dir = path.join(options.procRoot, String(pid));
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(options.procRoot, 'uptime'), `${UPTIME}.00 1.00\n`);
@@ -96,33 +107,33 @@ for (const [name, provider] of Object.entries(providers)) {
     assert.equal(options.requests.length, 0, 'no refresh token was sent');
   };
 
-  test(`${name}: a client started after the switch away does not block an idle login`, async (t) => {
+  test(`${name} on ${platform}: a client started after the switch away does not block an idle login`, async (t) => {
     const { options, stock } = await setup(t, { idle: { lastUsedAt: ago(9) } });
     await run(options, 11, { startedHoursAgo: 2, env: { [provider.variable]: stock } });
     await renews(options);
   });
 
-  test(`${name}: a client open since before the switch still blocks it`, async (t) => {
+  test(`${name} on ${platform}: a client open since before the switch still blocks it`, async (t) => {
     const { options, stock } = await setup(t, { idle: { lastUsedAt: ago(9) } });
     await run(options, 11, { startedHoursAgo: 2, env: { [provider.variable]: stock } });
     await run(options, 12, { startedHoursAgo: 7, env: { [provider.variable]: stock } });
     await blocks(options);
   });
 
-  test(`${name}: a login never used in the default home is not held by the clients there`, async (t) => {
+  test(`${name} on ${platform}: a login never used in the default home is not held by the clients there`, async (t) => {
     const { options, stock } = await setup(t, { live: {} });
     await run(options, 11, { startedHoursAgo: 90, env: { [provider.variable]: stock } });
     await renews(options);
   });
 
-  test(`${name}: after a switch, a login with no record of being live still needs newer clients`, async (t) => {
+  test(`${name} on ${platform}: after a switch, a login with no record of being live still needs newer clients`, async (t) => {
     // Accounts used by versions that did not record when a login was live.
     const { options, stock } = await setup(t);
     await run(options, 11, { startedHoursAgo: 7, env: { [provider.variable]: stock } });
     await blocks(options);
   });
 
-  test(`${name}: only the account whose own home a client uses is held by it`, async (t) => {
+  test(`${name} on ${platform}: only the account whose own home a client uses is held by it`, async (t) => {
     const other = await setup(t);
     await run(other.options, 11, { env: { [provider.variable]: provider.home('live', other.options) } });
     await renews(other.options);
@@ -132,7 +143,7 @@ for (const [name, provider] of Object.entries(providers)) {
     await blocks(own.options);
   });
 
-  test(`${name}: a client that cannot be placed blocks`, async (t) => {
+  test(`${name} on ${platform}: a client that cannot be placed blocks`, async (t) => {
     for (const client of [
       { unreadable: true },
       { env: {} },
@@ -143,20 +154,22 @@ for (const [name, provider] of Object.entries(providers)) {
       await run(options, 11, client);
       await blocks(options);
     }
-    // The same readable client proves nothing where /proc is not the system's.
+    // The same readable client proves nothing where Turntrail cannot read it.
     const { options, stock } = await setup(t);
     await run(options, 11, { env: { [provider.variable]: stock } });
-    await blocks({ ...options, platform: 'win32' });
+    await blocks({ ...options, platform: 'darwin' });
+    await blocks({ ...options, procRoot: undefined, windowsClients: undefined });
+    await blocks({ ...options, procRoot: path.join(options.home, 'none'), windowsClients: async () => { throw new Error('blocked by policy'); } });
   });
 
-  test(`${name}: a login in the default home that Turntrail did not put there last proves nothing`, async (t) => {
+  test(`${name} on ${platform}: a login in the default home that Turntrail did not put there last proves nothing`, async (t) => {
     // Turntrail last installed the idle account; the switch away happened elsewhere.
     const { options, stock } = await setup(t, { idle: { lastUsedAt: ago(3) }, live: { lastUsedAt: ago(5) } });
     await run(options, 11, { startedHoursAgo: 1, env: { [provider.variable]: stock } });
     await blocks(options);
   });
 
-  test(`${name}: the account in the default home itself is never renewed beside a client`, async (t) => {
+  test(`${name} on ${platform}: the account in the default home itself is never renewed beside a client`, async (t) => {
     const { options, stock } = await setup(t);
     for (const file of provider.files) await fs.copyFile(path.join(provider.home('idle', options), file), path.join(stock, file));
     await run(options, 11, { env: { [provider.variable]: stock } });
@@ -164,7 +177,7 @@ for (const [name, provider] of Object.entries(providers)) {
     await blocks(options);
   });
 
-  test(`${name}: adopting, syncing, switching and undoing record when a login was live`, async (t) => {
+  test(`${name} on ${platform}: adopting, syncing, switching and undoing record when a login was live`, async (t) => {
     const { options, stock } = await setup(t, { idleExpiresIn: 240, live: {} });
     const seen = async (id) => (await getAccount(id, options));
     await provider.sync('live', options);
@@ -185,7 +198,7 @@ for (const [name, provider] of Object.entries(providers)) {
     assert.ok(Date.parse((await seen('live')).lastUsedAt) >= Date.parse(idle.lastUsedAt));
   });
 
-  test(`${name}: a renewal held back by a client is not logged, and earlier ones are kept`, async (t) => {
+  test(`${name} on ${platform}: a renewal held back by a client is not logged, and earlier ones are kept`, async (t) => {
     const { options } = await setup(t);
     const spent = Array.from({ length: 50 }, (_, index) => ({
       at: ago(100 - index), finishedAt: ago(100 - index), provider: name, from: `from-${index}`, to: `to-${index}`, outcome: 'renewed'
@@ -230,4 +243,23 @@ test('an expired idle Codex account reads its limits while Codex runs as another
   assert.equal(usage.staleReason, undefined);
   assert.equal(usage.windows[0].remainingPercent, 80);
   assert.deepEqual(await fs.readFile(path.join(stock, 'auth.json')), before, 'the login Codex is using is untouched');
+});
+
+test('the home and start time of a real process are read', { skip: !['win32', 'linux'].includes(process.platform) }, async (t) => {
+  const home = path.join(os.tmpdir(), 'turntrail-héme-日本');
+  const start = (env) => {
+    const child = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+    t.after(() => child.kill());
+    return child;
+  };
+  const { CODEX_HOME, ...env } = process.env;
+  const before = Date.now();
+  const [custom, stock] = [start({ ...env, CODEX_HOME: home }), start(env)];
+  await Promise.all([once(custom.stdout, 'data'), once(stock.stdout, 'data')]);
+
+  const clients = await inspectClients('codex', [{ pid: custom.pid }, { pid: stock.pid }, { pid: 2 ** 31 - 1 }]);
+  assert.equal(clients.size, 2);
+  assert.equal(clients.get(custom.pid).home, home);
+  assert.equal(clients.get(stock.pid).home, path.join(env.USERPROFILE && process.platform === 'win32' ? env.USERPROFILE : env.HOME, '.codex'));
+  for (const { startedAt } of clients.values()) assert.ok(startedAt > before - 2000 && startedAt < Date.now() + 2000, String(startedAt - before));
 });

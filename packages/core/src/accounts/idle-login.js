@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { listAccounts } from './store.js';
-import { describeProcesses, inspectClient, listAgentProcesses, matchingAgentProcesses } from './processes.js';
+import { describeProcesses, inspectClients, listAgentProcesses, matchingAgentProcesses } from './processes.js';
 
 // Whether an account's saved refresh token can be spent while other clients of
 // its provider are running.
@@ -42,16 +42,22 @@ export async function assertLoginIdle(provider, accountId, homes, options = {}) 
     replacedAt: latest(live?.lastUsedAt)
   };
 
+  const clients = await inspectClients(provider, running, options);
   const holders = [];
   for (const item of running) {
-    if (!(await cannotHold(provider, item, context, options))) holders.push(item);
+    if (!(await cannotHold(clients.get(item.pid), context))) holders.push(item);
   }
   if (holders.length === 0) return;
 
   const label = provider === 'claude' ? 'Claude' : 'Codex';
+  // Restarting only helps where a client's start time can be read.
+  const them = holders.length === 1 ? 'it' : 'them';
+  const advice = (options.platform || process.platform) === 'darwin'
+    ? `Close ${them}, and any editor hosting ${them}, then retry. `
+    : `Restart or close ${them} (reload the window for an editor), then retry. `;
   const error = new Error(
     `${label} is still running: ${describeProcesses(holders)}, and may hold this account's login. ` +
-      `Restart or close ${holders.length === 1 ? 'it' : 'them'} (reload the window for an editor), then retry. ` +
+      advice +
       'Turntrail did not renew or change the login.'
   );
   error.code = 'PROVIDER_RUNNING';
@@ -59,8 +65,7 @@ export async function assertLoginIdle(provider, accountId, homes, options = {}) 
   throw error;
 }
 
-async function cannotHold(provider, item, context, options) {
-  const client = await inspectClient(provider, item, options);
+async function cannotHold(client, context) {
   if (!client?.home) return false;
   const home = await realPath(client.home);
   if (context.otherHomes.has(home)) return true;
