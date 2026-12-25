@@ -276,7 +276,7 @@ renewals made by Codex itself or on another machine.
 
 Each Codex card shows one quiet line: when the login was last renewed, when its access token
 expires, and whether Codex renews it (the account Codex is using) or from when Turntrail will
-(any other account, while no Codex client is running). OpenAI publishes no lifetime for the refresh
+(any other account, when no running Codex client may hold its login). OpenAI publishes no lifetime for the refresh
 token, so none is shown.
 
 ### Switching

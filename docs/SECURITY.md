@@ -41,9 +41,14 @@ an unrecognized client, or an executable that cannot be located or read. A guard
 open may keep using the previous account until it is restarted.
 
 The guard protects the login file, not the refresh token itself: a running client could still spend
-the same single-use token. Renewing a saved login therefore requires every client of that provider
-to stop, guarded or not, including when a switch has to renew the incoming account first. Deleting
-an active account's live credential has the same requirement.
+the same single-use token. Renewing a saved login, including when a switch has to renew the incoming
+account first, therefore requires that no running client of that provider can hold it, guarded or
+not. On Linux, Turntrail reads each client's home and start time from `/proc` and accepts only a
+client in another managed account's home, or one in the default home that started after Turntrail
+switched to the account now there, with this login not seen there since (or where Turntrail never
+switched and never saw it). Anything else, or anything it cannot read, blocks. Turntrail does not
+read those facts on Windows and macOS yet, so there every client of the provider must stop. Renewing
+an active account's login or deleting its live credential always requires that.
 
 The Windows Codex app is hosted by `ChatGPT.exe`; Turntrail classifies that executable as Codex only
 when its resolved path is inside an `OpenAI.Codex` application package. A separately installed
@@ -102,7 +107,7 @@ available for users who deliberately configure an operating-system scheduler.
 A Codex OAuth account is verified before activation, including when its access-token JWT still
 appears locally valid. With Codex stopped, Turntrail rotates the refresh token. While guarded Codex
 clients are running, it instead checks an unexpired access token with a usage request, which spends
-no refresh token; an expired or rejected one needs a renewal, and so a full stop. Rejection or
+no refresh token; an expired or rejected one needs a renewal, under the rule above. Rejection or
 network failure leaves the live default credential unchanged. This avoids reporting a successful
 switch based only on copying an `auth.json` whose session has already been revoked server-side.
 

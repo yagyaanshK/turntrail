@@ -271,7 +271,12 @@ class AccountsStore {
     const hasAuthenticationIssue = requiresSignIn || requiresRevalidation || identityMismatch;
     const usageAccessFailure = usage?.usageAccessFailure;
     const hasUsageAccessIssue = Boolean(usageAccessFailure);
-    const windows = hasAuthenticationIssue || hasUsageAccessIssue ? [] : (usage?.windows || []);
+    // Limits describe a login. With no saved login (signed out, moved, or its
+    // credential deleted) the last reading describes nothing this card can use,
+    // so it is not shown, counted in the summary or used for a suggestion.
+    const loggedIn = signedIn.get(account.id) === true;
+    const showsLimits = loggedIn && !hasAuthenticationIssue && !hasUsageAccessIssue;
+    const windows = showsLimits ? (usage?.windows || []) : [];
     const needsActivation = loginNeedsUpdate(
       account,
       this.activeIds[provider.id],
@@ -286,9 +291,9 @@ class AccountsStore {
       email: identityMismatch ? account.email : usage?.email || account.email,
       active: !identityMismatch && account.id === this.activeIds[provider.id],
       needsActivation,
-      signedIn: signedIn.get(account.id) === true && !hasAuthenticationIssue,
-      login: signedIn.get(account.id) === true && !hasAuthenticationIssue ? timelines.get(account.id) : undefined,
-      movedAt: signedIn.get(account.id) === true ? undefined : account.movedAt,
+      signedIn: loggedIn && !hasAuthenticationIssue,
+      login: loggedIn && !hasAuthenticationIssue ? timelines.get(account.id) : undefined,
+      movedAt: loggedIn ? undefined : account.movedAt,
       requiresSignIn,
       requiresRevalidation,
       identityMismatch,
@@ -296,10 +301,10 @@ class AccountsStore {
       authenticationFailureLabel: authenticationFailureLabel(usage?.authenticationFailure, usage?.authenticationReason),
       usageAccessFailure,
       error: usage?.error === 'not-signed-in' ? undefined : usage?.error,
-      limitReached: !hasAuthenticationIssue && !hasUsageAccessIssue && Boolean(usage?.limitReached),
-      credits: hasAuthenticationIssue || hasUsageAccessIssue ? undefined : usage?.credits,
-      resetCredits: provider.id === 'codex' && !hasAuthenticationIssue && !hasUsageAccessIssue ? usage?.resetCredits : undefined,
-      remaining: hasAuthenticationIssue || hasUsageAccessIssue ? undefined : remainingOf(usage),
+      limitReached: showsLimits && Boolean(usage?.limitReached),
+      credits: showsLimits ? usage?.credits : undefined,
+      resetCredits: provider.id === 'codex' && showsLimits ? usage?.resetCredits : undefined,
+      remaining: showsLimits ? remainingOf(usage) : undefined,
       resetsAt: nextReset(windows),
       // When a blocked account starts working again, which is not the same as
       // its next reset - see resumesAt() in core.
@@ -314,7 +319,7 @@ class AccountsStore {
         resetsAt: window.resetsAt,
         detail: typeof window.detail === 'string' ? window.detail : undefined
       })),
-      additionalLimits: (hasAuthenticationIssue || hasUsageAccessIssue ? [] : (usage?.additionalLimits || [])).map((limit) => ({
+      additionalLimits: (showsLimits ? (usage?.additionalLimits || []) : []).map((limit) => ({
         id: limit.id,
         label: limit.label,
         description: limit.description,
@@ -926,7 +931,7 @@ function loginLine(row) {
   else if (Date.parse(login.renewsAfter || '') > now) parts.push('Turntrail renews after ' + when(login.renewsAfter));
   else if (isFinite(expiresAt)) parts.push('renewal due');
   const title = 'The access token sets these dates. The refresh token has no published lifetime, and every renewal replaces it, ' +
-    'on this machine or any other holding the same login. Turntrail renews an idle login only while no Codex client is running.';
+    'on this machine or any other holding the same login. Turntrail renews an idle login only when no running Codex client may hold it.';
   return '<div class="login" title="' + esc(title) + '">' + esc(parts.join(' · ')) + '</div>';
 }
 function level(row) {

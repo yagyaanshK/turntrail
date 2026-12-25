@@ -1339,7 +1339,7 @@ async function offerAccountMaintenance(context) {
 
   await context.globalState.update(promptKey, true);
   const choice = await vscode.window.showInformationMessage(
-    'Turntrail can periodically renew inactive Codex and Claude OAuth credentials while their clients are stopped.',
+    'Turntrail can periodically renew inactive Codex and Claude OAuth credentials when no running client may be using them.',
     'Enable maintenance',
     'Not now'
   );

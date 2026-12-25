@@ -14,6 +14,8 @@ const WINDOWS_POWERSHELL = path.join(
   'v1.0',
   'powershell.exe'
 );
+// The unit /proc reports times in, fixed at 100 a second for user space.
+const LINUX_CLOCK_TICKS = 100;
 
 export async function listAgentProcesses(options = {}) {
   try {
@@ -65,18 +67,59 @@ export async function assertAgentStopped(provider, options = {}) {
   if (matches.length === 0) return;
 
   const label = provider === 'claude' ? 'Claude' : 'Codex';
-  const details = matches
-    .slice(0, 3)
-    .map((item) => `${item.name || 'process'}${item.pid ? ` (PID ${item.pid})` : ''}`)
-    .join(', ');
-  const extra = matches.length > 3 ? ` and ${matches.length - 3} more` : '';
   const advice = options.allowGuarded
     ? `These run a ${label} too old to notice a login change. Close or update them, then retry. `
     : `Close its CLI sessions and desktop app, and close or reload IDE windows hosting the ${label} extension, then retry. `;
-  const error = new Error(`${label} is still running: ${details}${extra}. ${advice}Turntrail did not change the live credential.`);
+  const error = new Error(`${label} is still running: ${describeProcesses(matches)}. ${advice}Turntrail did not change the live credential.`);
   error.code = 'PROVIDER_RUNNING';
   error.requiresAllStopped = options.allowGuarded !== true;
   throw error;
+}
+
+export function describeProcesses(processes) {
+  const named = processes
+    .slice(0, 3)
+    .map((item) => `${item.name || 'process'}${item.pid ? ` (PID ${item.pid})` : ''}`)
+    .join(', ');
+  return processes.length > 3 ? `${named} and ${processes.length - 3} more` : named;
+}
+
+const CLIENT_HOMES = {
+  codex: { variable: 'CODEX_HOME', directory: '.codex' },
+  claude: { variable: 'CLAUDE_CONFIG_DIR', directory: '.claude' }
+};
+
+// Which home a running client was started with, and when. Linux shows both for
+// the user's own processes through /proc. Reading them on Windows and macOS is
+// not built yet, so there, as for anything unreadable, the answer is
+// undefined and the caller must assume the worst. A process list supplied by
+// the caller describes no real process, so it is only looked up in a /proc
+// supplied with it.
+export async function inspectClient(provider, item, options = {}) {
+  const supplied = Array.isArray(options.agentProcesses) || typeof options.listAgentProcesses === 'function';
+  if (!item.pid || (options.platform || process.platform) !== 'linux' || (supplied && !options.procRoot)) return undefined;
+  const root = options.procRoot || '/proc';
+  try {
+    const [environ, stat, uptime] = await Promise.all([
+      fs.readFile(path.join(root, String(item.pid), 'environ'), 'utf8'),
+      fs.readFile(path.join(root, String(item.pid), 'stat'), 'utf8'),
+      fs.readFile(path.join(root, 'uptime'), 'utf8')
+    ]);
+    const now = (options.now || Date.now)();
+    const env = Object.fromEntries(environ.split('\0').filter(Boolean).map((entry) => {
+      const split = entry.indexOf('=');
+      return [entry.slice(0, split), entry.slice(split + 1)];
+    }));
+    const { variable, directory } = CLIENT_HOMES[provider];
+    const home = env[variable] || (env.HOME ? path.join(env.HOME, directory) : undefined);
+    // Field 22, in clock ticks since boot; the name in field 2 may hold spaces.
+    const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+    const startedAt = now - (Number.parseFloat(uptime) - ticks / LINUX_CLOCK_TICKS) * 1000;
+    if (!home || !path.isAbsolute(home) || !Number.isFinite(startedAt)) return undefined;
+    return { home, startedAt };
+  } catch {
+    return undefined;
+  }
 }
 
 // Current builds of both agents re-read the shared login before refreshing it
