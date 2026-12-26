@@ -178,6 +178,10 @@ percentages across accounts. Switching one provider has no effect on the other.
 Drag a card by its grip to reorder it within its provider. The order is shared across workspaces
 on this machine. Alt+Up/Down also moves a card when its grip has keyboard focus.
 
+Press a card's arrow to fold it to one line, which still shows the plan and what is left, or the
+problem if the account needs attention. Click a folded card to open it. Turntrail remembers which
+cards are folded across restarts and workspaces, separately in each editor.
+
 Each limit window gets **its own labelled bar** — a Claude account shows one for the five-hour
 window and one for the weekly, a Codex subscription shows whichever its API reports. Each bar is
 coloured by its own state and carries its own reset, so a healthy weekly allowance is not painted

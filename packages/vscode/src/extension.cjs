@@ -43,15 +43,33 @@ let usageTimer;
 let statusShown;
 let statusTimer;
 
+// Which account cards are folded, by account id. Kept in the editor's own
+// storage, so it survives restarts and is the same in every workspace.
+const COLLAPSED_KEY = 'accounts.collapsed';
+let collapsedState;
+const collapsedAccounts = {
+  get() {
+    const ids = collapsedState?.get(COLLAPSED_KEY);
+    return Array.isArray(ids) ? ids : [];
+  },
+  async set(id, collapsed) {
+    if (typeof id !== 'string' || collapsedAccounts.get().includes(id) === collapsed) return;
+    const others = collapsedAccounts.get().filter((item) => item !== id);
+    await collapsedState?.update(COLLAPSED_KEY, collapsed ? [...others, id] : others);
+  }
+};
+
 async function activateExtension(context) {
   copilotAccounts = new CopilotAccounts(core);
   copilotState = context.globalState;
+  collapsedState = context.globalState;
   accountsProvider = new AccountsStore(core, { copilot: copilotAccounts });
   accountsWebview = new AccountsWebview(accountsProvider, {
     maintenance: () => {
       const config = accountMaintenanceConfig();
       return { enabled: config.enabled, intervalHours: Math.round(config.intervalMs / 3600000) };
-    }
+    },
+    collapsed: collapsedAccounts
   });
   managedTerminals = new ManagedTerminalStore();
   sessionsProvider = new SessionsStore(core, workspaceRoot, { discoveryOptions: accountSessionDiscoveryOptions });
@@ -958,6 +976,7 @@ async function forgetAccount(item) {
       if (choice !== 'Remove') return;
     }
     await removeAccount(account.id, { purge: true, purgeLive: false });
+    await collapsedAccounts.set(account.id, false);
     copilotAccounts.forget(account.id);
     accountsProvider.usage.delete(account.id);
     await accountsProvider.reloadUsage({ offline: true });
@@ -982,6 +1001,7 @@ async function forgetAccount(item) {
   }
 
   await removeAccount(account.id, { purge });
+  await collapsedAccounts.set(account.id, false);
   accountsProvider.usage.delete(account.id);
   await accountsProvider.reloadUsage({ offline: true });
   vscode.window.setStatusBarMessage(
