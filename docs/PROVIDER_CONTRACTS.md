@@ -8,6 +8,33 @@ client identifiers, request formats, credential layouts, and response fields may
 changes. The current assumptions are centralized and versioned in
 `packages/core/src/accounts/provider-contracts.js`.
 
+## Claude Code's login on macOS
+
+On macOS Claude Code keeps its login in the login Keychain: a generic password whose service is
+`Claude Code-credentials` and whose account is the macOS user name, holding the same JSON as
+`.credentials.json`, written compactly. It reads the file only when there is no such item. With
+`CLAUDE_CONFIG_DIR` set the item has another name, which Turntrail does not guess; it keeps the file there.
+
+Turntrail reaches the item only through `/usr/bin/security`, as Claude Code does:
+
+- `find-generic-password -a <user> -s <service> -w` reads it. `security` prints a printable ASCII value as
+  text and any other value as hex; exit code 44 means no item, and any other failure stops the operation,
+  because a Keychain that cannot be read must never look like a signed-out one.
+- `security -i` takes `add-generic-password -U -a <user> -s <service> -X <hex>` on stdin to write it. A
+  line longer than its buffer (somewhere between 4,068 and 4,128 bytes on macOS 26) is cut, not refused, and
+  the cut command can still store a truncated value, so writes over 4,000 bytes are refused. Every write is
+  read back, and a switch whose write reads back wrong puts the previous login back.
+
+Claude Code keeps MCP server logins (`mcpOAuth`) in the same item, and with many of them the item outgrows
+that limit (about 1,950 bytes of JSON); Claude Code then writes it on its command line. Turntrail never puts
+a secret on a command line, so before idle maintenance spends a refresh token it checks that the renewed login
+will fit. If it will not, the renewal is left to Claude Code, and maintenance reports the login as stale with
+that reason. If a write still fails after a renewal, the renewed login is kept in Turntrail's copy of the
+account and written back on the next pass.
+
+Deleting the active account's credentials removes the item and, if there is one, a `~/.claude/.credentials.json`
+left by an earlier Turntrail switch, which Claude Code would otherwise fall back to. Both are backed up first.
+
 ## Failure behavior
 
 Every successful token, profile, credential, and quota boundary is validated before its data is used. A

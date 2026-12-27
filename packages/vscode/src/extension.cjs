@@ -770,11 +770,14 @@ async function importAccount(item) {
   const api = await core();
   const claude = provider === 'claude';
   const source = claude ? api.defaultClaudeHome() : api.defaultCodexHome();
-  const credential = claude ? '.credentials.json' : 'auth.json';
-  if (!fs.existsSync(path.join(source, credential))) {
-    throw new Error(
-      `No existing ${agentName(provider)} login found at ${source}. Sign in from the panel instead.`
-    );
+  // Claude Code on macOS keeps its login in the Keychain, not in a file, so
+  // the core says where the login is; a Keychain it cannot read throws here.
+  const found = claude
+    ? (await api.readClaudeAuth(source)) !== null
+    : fs.existsSync(path.join(source, 'auth.json'));
+  if (!found) {
+    const place = claude && process.platform === 'darwin' ? `in the macOS Keychain or at ${source}` : `at ${source}`;
+    throw new Error(`No existing ${agentName(provider)} login found ${place}. Sign in from the panel instead.`);
   }
 
   const label = await vscode.window.showInputBox({
