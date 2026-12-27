@@ -116,14 +116,40 @@ export async function bindCredentialIdentity(id, provider, auth, options = {}) {
 // item that reads and writes whole values the same way.
 export async function credentialBytes(file) {
   if (isKeychainItem(file)) return file.read();
+  let handle;
   try {
-    const stat = await fs.lstat(file);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Credential storage must be a regular file, not a symbolic link.');
-    return await fs.readFile(file);
+    handle = await fs.open(file, OPEN_CREDENTIAL);
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    // Links are refused while opening, under a different name on the BSDs.
+    if (error.code === 'ELOOP' || error.code === 'EMLINK') throw notRegularFileError();
+    if (error.code !== 'ENOENT') throw error;
+    // Windows follows a link that points nowhere and reports it as missing.
+    if (await isSymbolicLink(file)) throw notRegularFileError();
+    return null;
+  }
+  try {
+    // Checked on the opened file, so nothing can be swapped in between the
+    // check and the read. Windows cannot refuse a link while opening it.
+    if (!(await handle.stat()).isFile()) throw notRegularFileError();
+    if (!fsSync.constants.O_NOFOLLOW && await isSymbolicLink(file)) throw notRegularFileError();
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
+// O_NONBLOCK keeps a named pipe in the file's place from hanging the open.
+const OPEN_CREDENTIAL = fsSync.constants.O_RDONLY | (fsSync.constants.O_NOFOLLOW || 0) | (fsSync.constants.O_NONBLOCK || 0);
+
+async function isSymbolicLink(file) {
+  try { return (await fs.lstat(file)).isSymbolicLink(); } catch (error) {
+    if (error.code === 'ENOENT') return false;
     throw error;
   }
+}
+
+function notRegularFileError() {
+  return new Error('Credential storage must be a regular file, not a symbolic link.');
 }
 
 export async function backupCredential(file, options = {}, bytes) {

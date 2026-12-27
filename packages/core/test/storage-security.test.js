@@ -21,6 +21,8 @@ import {
   writeSession,
   writeSnapshot
 } from '../src/index.js';
+import { credentialBytes } from '../src/accounts/credential-safety.js';
+import { readTextWithin } from '../src/fs-utils.js';
 
 async function sandbox(prefix = 'context-bridge-storage-') {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
@@ -286,4 +288,33 @@ test('private-key redaction is linear, case-insensitive, and fails closed on an 
   assert.equal(result.content.includes('second-private-material'), false);
   assert.equal(result.content.includes('unterminated-private-material'), false);
   assert.equal(result.content.match(/\[REDACTED PRIVATE KEY\]/g)?.length, 3);
+});
+
+test('a saved login is read only from a regular file, never through a link', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'turntrail-credential-file-'));
+  const real = path.join(dir, 'auth.json');
+  await fs.writeFile(real, '{"a":1}');
+  assert.equal((await credentialBytes(real)).toString(), '{"a":1}');
+  assert.equal(await credentialBytes(path.join(dir, 'missing.json')), null);
+  await assert.rejects(credentialBytes(dir), /must be a regular file/);
+
+  const link = path.join(dir, 'link.json');
+  const dangling = path.join(dir, 'dangling.json');
+  try {
+    await fs.symlink(real, link);
+    await fs.symlink(path.join(dir, 'nowhere.json'), dangling);
+  } catch (error) {
+    if (error.code === 'EPERM') return t.skip('file links need Developer Mode on Windows');
+    throw error;
+  }
+  await assert.rejects(credentialBytes(link), /not a symbolic link/);
+  await assert.rejects(credentialBytes(dangling), /not a symbolic link/, 'a link to nowhere is not "signed out"');
+});
+
+test('a file over its size limit is refused, and one at the limit is read', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'turntrail-limit-'));
+  const file = path.join(dir, 'text.txt');
+  await fs.writeFile(file, 'h\u00e9llo');
+  assert.deepEqual(await readTextWithin(file, 6, 'too large'), { text: 'h\u00e9llo', bytes: 6 });
+  await assert.rejects(readTextWithin(file, 5, 'too large'), /too large/);
 });

@@ -7,6 +7,7 @@ import {
   listFiles,
   pathExists,
   readJson,
+  readTextWithin,
   resolveExistingInside,
   resolveInside,
   resolveLedger,
@@ -364,16 +365,14 @@ export async function readAttachment(root, hash, options = {}) {
   const attachmentsDir = await resolveExistingInside(ledger, path.join(ledger, 'attachments'));
   const candidate = resolveInside(attachmentsDir, `${normalized}.txt`);
   const absolutePath = await resolveExistingInside(attachmentsDir, candidate);
-  const stat = await fs.stat(absolutePath);
   const maxBytes = positiveLimit(options.maxBytes, DEFAULT_MAX_ATTACHMENT_BYTES);
-  if (stat.size > maxBytes) {
-    throw new Error(`Attachment exceeds the ${maxBytes}-byte safety limit.`);
-  }
-  const content = await fs.readFile(absolutePath, 'utf8');
+  const { text: content, bytes } = await readTextWithin(
+    absolutePath, maxBytes, `Attachment exceeds the ${maxBytes}-byte safety limit.`
+  );
   if (attachmentHash(content) !== normalized) {
     throw new Error(`Attachment failed SHA-256 verification: ${normalized}`);
   }
-  return { hash: normalized, path: absolutePath, content, bytes: stat.size };
+  return { hash: normalized, path: absolutePath, content, bytes };
 }
 
 // Drop the oldest manifest entries of a kind, deleting their files.

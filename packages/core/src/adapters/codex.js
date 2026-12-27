@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createTurn } from '../schema.js';
+import { readTextWithin } from '../fs-utils.js';
 import { writeSession } from '../store.js';
 import {
   createBoundedTurnCollector,
@@ -352,10 +353,9 @@ async function listCodexRollouts(dir, options) {
 // The TypeScript CLI's one-document rollout, as the records a JSONL rollout of
 // the same session would hold.
 async function readJsonRollout(filePath, options = {}) {
-  const stat = await fs.stat(filePath);
   const limit = options.maxJsonRolloutBytes || MAX_JSON_ROLLOUT_BYTES;
-  if (stat.size > limit) throw new Error(`Codex rollout is larger than ${limit} bytes: ${filePath}`);
-  const document = JSON.parse(await fs.readFile(filePath, 'utf8'));
+  const { text } = await readTextWithin(filePath, limit, `Codex rollout is larger than ${limit} bytes: ${filePath}`);
+  const document = JSON.parse(text);
   const session = document?.session || {};
   const items = Array.isArray(document?.items) ? document.items : [];
   const meta = { timestamp: session.timestamp, type: 'session_meta', payload: { ...session } };

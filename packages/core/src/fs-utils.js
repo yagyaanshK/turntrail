@@ -63,6 +63,22 @@ export async function readJson(filePath) {
   return JSON.parse(await fs.readFile(filePath, 'utf8'));
 }
 
+// A whole file as text, unless it is over `maxBytes`. The size is read from the
+// file that was opened, not from its path, so a file swapped in between cannot
+// get past the limit; the bytes read are counted again in case it grew.
+export async function readTextWithin(filePath, maxBytes, tooLargeMessage) {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const { size } = await handle.stat();
+    if (size > maxBytes) throw new Error(tooLargeMessage);
+    const content = await handle.readFile();
+    if (content.length > maxBytes) throw new Error(tooLargeMessage);
+    return { text: content.toString('utf8'), bytes: content.length };
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function writeJson(filePath, value) {
   await writeFileAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`);
 }

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTurn } from '../schema.js';
+import { readTextWithin } from '../fs-utils.js';
 import { writeSession } from '../store.js';
 import { cachedDiscovery, createBoundedTurnCollector, importSignature, pathsOverlap, reportDiscoveryError } from './common.js';
 import { previewOf } from './preview.js';
@@ -129,9 +130,9 @@ export async function vscodeChatFileInfo(filePath, options = {}) {
 }
 
 export async function readVscodeChat(filePath) {
-  const stat = await fs.stat(filePath);
-  if (stat.size > MAX_CHAT_BYTES) throw new Error(`${path.basename(filePath)} is larger than ${MAX_CHAT_BYTES / 1024 / 1024} MB and was skipped.`);
-  const text = await fs.readFile(filePath, 'utf8');
+  const { text } = await readTextWithin(
+    filePath, MAX_CHAT_BYTES, `${path.basename(filePath)} is larger than ${MAX_CHAT_BYTES / 1024 / 1024} MB and was skipped.`
+  );
   const chat = filePath.endsWith('.jsonl') ? replayChatJournal(text) : JSON.parse(text);
   if (!chat || typeof chat !== 'object') throw new Error(`${path.basename(filePath)} does not hold a chat.`);
   return chat;
