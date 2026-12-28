@@ -528,7 +528,7 @@ builds can stay running through a switch: before refreshing, they re-read the lo
 another process changed it, so they cannot write the previous account back. Turntrail confirms that
 for each running client by finding its vendor's guard in the client's own executable or script,
 checked once per file and remembered by size and date. On Linux the running executable is read from
-`/proc`; on macOS it is the command's own path, or the name found on `PATH`. Open Codex sessions keep the previous account
+`/proc`; on macOS it comes from the kernel. Open Codex sessions keep the previous account
 until their window is reloaded or the Codex app restarts; Claude Code should pick up the new login
 by itself.
 
@@ -538,8 +538,7 @@ guarded Codex clients are running, a still-valid access token is checked against
 without spending its refresh token. When no Codex client is running, Turntrail renews the incoming
 login instead. An expired or rejected access token can only be renewed when no running client may
 hold that login, guarded or not: their write-back guard does not serialize refresh requests with
-Turntrail. On Linux and Windows, clients started since the last switch away from that account do not
-count; on macOS every client must stop first.
+Turntrail. Clients started since the last switch away from that account do not count.
 A rejected or unreachable verification leaves the current Codex login unchanged and does not report
 success. A passing access-token check does not guarantee that OpenAI will accept the next renewal.
 
@@ -624,8 +623,7 @@ The export’s ledger header lists how many turns were collapsed or truncated, s
 
 Claude accounts in the CLI · native Codex OAuth without a CLI dependency · optional worktrees per session · agent status hooks and notifications ·
 more native adapters · MCP server exposing the ledger · encrypted
-team synchronization · cross-session conflict detection · renewing idle accounts beside running
-clients on macOS, as on Linux and Windows.
+team synchronization · cross-session conflict detection.
 
 ## Contributing
 

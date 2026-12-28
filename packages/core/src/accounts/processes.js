@@ -27,7 +27,8 @@ export async function listAgentProcesses(options = {}) {
     const platform = options.platform || process.platform;
     const run = options.execFile || execFileAsync;
     if (platform === 'win32') return await listWindowsProcesses(run);
-    if (platform === 'linux' || platform === 'darwin') return await listPosixProcesses(run, platform, options);
+    if (platform === 'linux') return await listLinuxProcesses(run, options);
+    if (platform === 'darwin') return await listMacProcesses(run, options);
     throw new Error(`unsupported platform ${platform}`);
   } catch (error) {
     throw new Error(`Could not inspect running agent processes: ${error.message}`);
@@ -90,11 +91,11 @@ const CLIENT_HOMES = {
 };
 
 // Which home each running client was started with, and when, by PID. Linux shows
-// both for the user's own processes through /proc, and Windows through the
-// process's own parameters. Reading them on macOS is not built yet, so there,
-// as for anything unreadable, a client is left out and the caller must assume
-// the worst. A process list supplied by the caller describes no real process,
-// so it is only looked up in a source supplied with it.
+// both for the user's own processes through /proc, Windows through the
+// process's own parameters, and macOS through sysctl. A client that cannot be
+// read is left out, and the caller must assume the worst. A process list
+// supplied by the caller describes no real process, so it is only looked up in
+// a source supplied with it.
 export async function inspectClients(provider, items, options = {}) {
   const supplied = Array.isArray(options.agentProcesses) || typeof options.listAgentProcesses === 'function';
   const platform = options.platform || process.platform;
@@ -104,6 +105,8 @@ export async function inspectClients(provider, items, options = {}) {
     found = await Promise.all(pids.map((pid) => linuxClient(pid, options)));
   } else if (pids.length > 0 && platform === 'win32' && (!supplied || options.windowsClients)) {
     found = await (options.windowsClients || windowsClients)(pids, options).catch(() => []);
+  } else if (pids.length > 0 && platform === 'darwin' && (!supplied || options.macClients)) {
+    found = await (options.macClients || macClients)(pids, options).catch(() => []);
   }
 
   const { variable, directory } = CLIENT_HOMES[provider];
@@ -202,10 +205,70 @@ foreach ($id in ${pids.join(',')}) { [TurntrailClient]::Describe($id) }
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
     { timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true }
   );
+  return clientRows(stdout, 'base64');
+}
+
+// macOS gives a process's image, arguments and environment, and its start time,
+// only through sysctl. `ps -E` prints arguments and environment joined by
+// spaces, where one cannot be told from the other, so this asks the kernel
+// itself, through the Perl that macOS ships. Only the image and the three
+// folder variables leave the helper, in hex so that no byte of a path is lost.
+//
+// A process that renames itself, as Claude Code does, overwrites its arguments
+// and leaves empty strings behind them, so where they end is not certain. All
+// strings are searched, and a client is left out if a folder variable turns up
+// among the arguments. For a process whose environment macOS withholds, HOME is
+// missing too, which leaves the client out as well.
+const MAC_CLIENTS = String.raw`
+use strict;
+my @names = qw(CODEX_HOME CLAUDE_CONFIG_DIR HOME);
+sub ctl {
+  my ($size, @mib) = @_;
+  my ($name, $buffer, $length) = (pack('i*', @mib), "\0" x $size, pack('Q', $size));
+  return undef if syscall(202, $name, scalar(@mib), $buffer, $length, 0, 0) != 0;
+  return substr($buffer, 0, unpack('Q', $length));
+}
+PROCESS: for my $pid (map { int } @ARGV) {
+  my $process = ctl(4096, 1, 14, 1, $pid);     # KERN_PROC_PID: begins with the start time
+  my $strings = ctl(1048576, 1, 49, $pid);     # KERN_PROCARGS2: count, image, arguments, environment
+  next unless defined $process && length($process) >= 16 && defined $strings && length($strings) > 4;
+  my ($seconds, $micros) = unpack('q l', $process);
+  my $count = unpack('i', $strings);
+  $strings = substr($strings, 4);
+  next unless $strings =~ s/\A([^\0]+)\0+//;
+  my $image = $1;
+  my %found;
+  my $index = 0;
+  for my $entry (split(/\0/, $strings, -1)) {
+    my $argument = $index++ < $count;
+    for my $name (@names) {
+      next unless index($entry, $name . '=') == 0;
+      next PROCESS if $argument;
+      $found{$name} = substr($entry, length($name) + 1) unless exists $found{$name};
+    }
+  }
+  my @row = ($pid, $seconds * 1000 + int($micros / 1000));
+  for my $value (@found{@names}, $image) { push @row, unpack('H*', defined $value ? $value : ''); }
+  print join('|', @row), "\n";
+}
+`;
+
+async function macClients(pids, options = {}) {
+  const run = options.execFile || execFileAsync;
+  // An empty environment, so nothing like PERL5OPT can change what runs.
+  const { stdout } = await run('/usr/bin/perl', ['-e', MAC_CLIENTS, ...pids.map(String)], {
+    timeout: 15000, maxBuffer: 1024 * 1024, env: {}
+  });
+  return clientRows(stdout, 'hex');
+}
+
+// One client a line: PID, start time, then the encoded folder variables and,
+// on macOS, the image.
+function clientRows(stdout, encoding) {
   return String(stdout || '').split(/\r?\n/).filter((row) => /^\d+\|\d+\|/.test(row)).map((row) => {
     const [pid, startedAt, ...values] = row.trim().split('|');
-    const [codex, claude, userHome] = values.map((value) => Buffer.from(value, 'base64').toString('utf8'));
-    return { pid: Number(pid), startedAt: Number(startedAt), userHome, env: { CODEX_HOME: codex, CLAUDE_CONFIG_DIR: claude } };
+    const [codex, claude, userHome, image] = values.map((value) => Buffer.from(value, encoding).toString('utf8'));
+    return { pid: Number(pid), startedAt: Number(startedAt), userHome, image, env: { CODEX_HOME: codex, CLAUDE_CONFIG_DIR: claude } };
   });
 }
 
@@ -378,17 +441,46 @@ async function listWindowsProcesses(run) {
   );
 }
 
-async function listPosixProcesses(run, platform, options = {}) {
-  const { stdout } = await run('ps', ['-axo', 'pid=,ppid=,comm=,args='], {
-    timeout: 10000,
-    maxBuffer: 8 * 1024 * 1024
-  });
-  const listed = String(stdout || '')
-    .split(/\r?\n/)
-    .map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/))
-    .filter(Boolean)
-    .map((match) => posixProcess(match[1], match[2], match[3], match[4]));
-  return Promise.all(listed.map(async (item) => ({ ...item, executablePath: await posixExecutablePath(item, platform, options) })));
+async function listLinuxProcesses(run, options) {
+  const { stdout } = await run('ps', ['-axo', 'pid=,ppid=,comm=,args='], PS_LIMITS);
+  const listed = psRows(stdout, /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/).map((match) => posixProcess(match[1], match[2], match[3], match[4]));
+  return Promise.all(listed.map(async (item) => ({ ...item, executablePath: await linuxExecutablePath(item, options) })));
+}
+
+// macOS puts the command's whole path in `comm` and cuts it to 16 characters
+// unless it is the last column, which would lose the name of anything started by
+// its full path, as editor extensions start their agents. So the names and the
+// arguments are listed separately.
+async function listMacProcesses(run, options) {
+  const names = await run('ps', ['-axww', '-o', 'pid=,ppid=,comm='], PS_LIMITS);
+  const commands = await run('ps', ['-axww', '-o', 'pid=,args='], PS_LIMITS);
+  const args = new Map(psRows(commands.stdout, /^\s*(\d+)\s(.*)$/).map((match) => [match[1], match[2].trim()]));
+  const listed = psRows(names.stdout, /^\s*(\d+)\s+(\d+)\s+(.*\S)\s*$/).map((match) => normalizeProcess({
+    pid: match[1],
+    parentPid: match[2],
+    name: path.posix.basename(match[3]),
+    executablePath: path.posix.isAbsolute(match[3]) ? match[3] : '',
+    commandLine: args.get(match[1])
+  }));
+
+  // An agent can rename itself, so its image comes from the kernel. Failing
+  // that, a full path in `comm` is used, or a bare name is looked up on PATH.
+  const agents = listed.filter((item) => processMatches('codex', item) || processMatches('claude', item));
+  const images = new Map();
+  if (agents.length > 0) {
+    const clients = await (options.macClients || macClients)(agents.map((item) => item.pid), options).catch(() => []);
+    for (const { pid, image } of clients) if (image && path.posix.isAbsolute(image)) images.set(pid, image);
+  }
+  for (const item of agents) {
+    item.executablePath = images.get(item.pid) || item.executablePath || await macPathLookup(item, options);
+  }
+  return listed;
+}
+
+const PS_LIMITS = { timeout: 10000, maxBuffer: 8 * 1024 * 1024 };
+
+function psRows(stdout, pattern) {
+  return String(stdout || '').split(/\r?\n/).map((line) => line.match(pattern)).filter(Boolean);
 }
 
 // Linux cuts `comm` to 15 characters, so codex-code-mode-host lists as
@@ -404,21 +496,22 @@ function posixProcess(pid, parentPid, comm, args) {
 // image to read. On Linux the kernel names it through /proc/<pid>/exe, which
 // is unreadable for another user's process and marked "(deleted)" once the
 // binary has been replaced underneath; both stay unknown, so the process keeps
-// blocking a switch. macOS has no /proc: there the command's first token is used
-// when it is an absolute path, or found on PATH when it is a bare name. A
-// relative path cannot be placed without the process's working directory, so
-// it stays unknown too. Only agent processes are resolved.
-async function posixExecutablePath(item, platform, options) {
+// blocking a switch. Only agent processes are resolved.
+async function linuxExecutablePath(item, options) {
   if (!processMatches('codex', item) && !processMatches('claude', item)) return '';
-  if (platform === 'linux') {
-    const readLink = options.readLink || fs.readlink;
-    try {
-      const target = String(await readLink(`/proc/${item.pid}/exe`));
-      return target.endsWith(' (deleted)') ? '' : target;
-    } catch {
-      return '';
-    }
+  const readLink = options.readLink || fs.readlink;
+  try {
+    const target = String(await readLink(`/proc/${item.pid}/exe`));
+    return target.endsWith(' (deleted)') ? '' : target;
+  } catch {
+    return '';
   }
+}
+
+// The command's first token when it is an absolute path, or found on PATH when
+// it is a bare name. A relative path cannot be placed without the process's
+// working directory, so it stays unknown.
+async function macPathLookup(item, options) {
   const arg0 = commandTokens(item.commandLine)[0] || '';
   if (path.posix.isAbsolute(arg0)) return arg0;
   if (!arg0 || arg0.includes('/')) return '';
@@ -513,7 +606,16 @@ function ancestorEditorOwner(item, processes) {
   return undefined;
 }
 
+// A Mac editor's main program can have another name, such as Electron, but its
+// app bundle names the editor.
+const MAC_EDITOR = /\/(visual studio code|cursor|windsurf|antigravity|kiro|vscodium)[^/]*\.app\/contents\/macos\//;
+const MAC_EDITOR_LABELS = {
+  'visual studio code': 'VS Code', cursor: 'Cursor', windsurf: 'Windsurf', antigravity: 'Google Antigravity', kiro: 'Kiro', vscodium: 'VSCodium'
+};
+
 function editorLabel(item) {
+  const bundle = MAC_EDITOR.exec(String(item.executablePath || '').toLowerCase());
+  if (bundle) return MAC_EDITOR_LABELS[bundle[1]];
   switch (processName(item)) {
     case 'code':
       return 'VS Code';

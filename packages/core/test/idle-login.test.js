@@ -14,7 +14,7 @@ import {
 import { inspectClients } from '../src/accounts/processes.js';
 
 // Which running clients stop an idle account's login from being renewed. Only
-// synthetic tokens, isolated homes, and a made-up /proc or Windows process reader.
+// synthetic tokens, isolated homes, and a made-up /proc or process reader.
 
 const HOUR = 3600_000;
 const UPTIME = 1_000_000;
@@ -48,17 +48,18 @@ const providers = {
   }
 };
 
-for (const platform of ['linux', 'win32']) for (const [name, provider] of Object.entries(providers)) {
+for (const platform of ['linux', 'win32', 'darwin']) for (const [name, provider] of Object.entries(providers)) {
   // An expired `idle` account, and `live` signed in to the default home.
   async function setup(t, { idle = {}, live = { lastUsedAt: ago(5) }, idleExpiresIn = -1 } = {}) {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), 'turntrail-idle-login-'));
     t.after(() => fs.rm(home, { recursive: true, force: true }));
     const stock = path.join(home, `stock-${name}`);
-    const windows = new Map();
-    const options = { home, platform, windows,
-      ...(platform === 'win32'
-        ? { windowsClients: async (pids) => pids.map((pid) => windows.get(pid)).filter(Boolean) }
-        : { procRoot: path.join(home, 'proc') }),
+    const readable = new Map();
+    const readClients = async (pids) => pids.map((pid) => readable.get(pid)).filter(Boolean);
+    const options = { home, platform, readable, claudeKeychain: false,
+      ...(platform === 'linux'
+        ? { procRoot: path.join(home, 'proc') }
+        : { [platform === 'win32' ? 'windowsClients' : 'macClients']: readClients }),
       defaultCodexHome: stock, defaultClaudeHome: stock, agentProcesses: [], requests: [] };
     options.fetch = async (url, request) => {
       options.requests.push(String(request?.body || ''));
@@ -78,8 +79,8 @@ for (const platform of ['linux', 'win32']) for (const [name, provider] of Object
   async function run(options, pid, { startedHoursAgo = 1, env = {}, unreadable = false } = {}) {
     options.agentProcesses.push({ pid, name, executablePath: `/synthetic/${name}` });
     if (unreadable) return;
-    if (platform === 'win32') {
-      options.windows.set(pid, { pid, env, userHome: env.HOME, startedAt: Date.now() - startedHoursAgo * HOUR });
+    if (platform !== 'linux') {
+      options.readable.set(pid, { pid, env, userHome: env.HOME, startedAt: Date.now() - startedHoursAgo * HOUR });
       return;
     }
     const dir = path.join(options.procRoot, String(pid));
@@ -157,9 +158,10 @@ for (const platform of ['linux', 'win32']) for (const [name, provider] of Object
     // The same readable client proves nothing where Turntrail cannot read it.
     const { options, stock } = await setup(t);
     await run(options, 11, { env: { [provider.variable]: stock } });
-    await blocks({ ...options, platform: 'darwin' });
-    await blocks({ ...options, procRoot: undefined, windowsClients: undefined });
-    await blocks({ ...options, procRoot: path.join(options.home, 'none'), windowsClients: async () => { throw new Error('blocked by policy'); } });
+    await blocks({ ...options, platform: 'freebsd' });
+    await blocks({ ...options, procRoot: undefined, windowsClients: undefined, macClients: undefined });
+    const refused = async () => { throw new Error('blocked by policy'); };
+    await blocks({ ...options, procRoot: path.join(options.home, 'none'), windowsClients: refused, macClients: refused });
   });
 
   test(`${name} on ${platform}: a login in the default home that Turntrail did not put there last proves nothing`, async (t) => {
@@ -245,21 +247,26 @@ test('an expired idle Codex account reads its limits while Codex runs as another
   assert.deepEqual(await fs.readFile(path.join(stock, 'auth.json')), before, 'the login Codex is using is untouched');
 });
 
-test('the home and start time of a real process are read', { skip: !['win32', 'linux'].includes(process.platform) }, async (t) => {
+test('the home and start time of a real process are read', { skip: !['win32', 'linux', 'darwin'].includes(process.platform) }, async (t) => {
   const home = path.join(os.tmpdir(), 'turntrail-héme-日本');
-  const start = (env) => {
-    const child = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+  const start = (env, title = '') => {
+    // Claude Code renames itself, which on macOS overwrites its arguments.
+    const script = `${title && `process.title = '${title}';`} console.log(1); setInterval(() => {}, 1000)`;
+    const child = spawn(process.execPath, ['-e', script, 'one', 'two'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
     t.after(() => child.kill());
     return child;
   };
   const { CODEX_HOME, ...env } = process.env;
   const before = Date.now();
-  const [custom, stock] = [start({ ...env, CODEX_HOME: home }), start(env)];
-  await Promise.all([once(custom.stdout, 'data'), once(stock.stdout, 'data')]);
+  const custom = start({ ...env, CODEX_HOME: home });
+  const renamed = start({ ...env, CODEX_HOME: home }, 'codex');
+  const stock = start(env);
+  await Promise.all([custom, renamed, stock].map((child) => once(child.stdout, 'data')));
 
-  const clients = await inspectClients('codex', [{ pid: custom.pid }, { pid: stock.pid }, { pid: 2 ** 31 - 1 }]);
-  assert.equal(clients.size, 2);
+  const clients = await inspectClients('codex', [{ pid: custom.pid }, { pid: renamed.pid }, { pid: stock.pid }, { pid: 2 ** 31 - 1 }]);
+  assert.equal(clients.size, 3);
   assert.equal(clients.get(custom.pid).home, home);
+  assert.equal(clients.get(renamed.pid).home, home);
   assert.equal(clients.get(stock.pid).home, path.join(env.USERPROFILE && process.platform === 'win32' ? env.USERPROFILE : env.HOME, '.codex'));
   for (const { startedAt } of clients.values()) assert.ok(startedAt > before - 2000 && startedAt < Date.now() + 2000, String(startedAt - before));
 });

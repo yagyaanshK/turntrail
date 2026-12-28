@@ -50,14 +50,10 @@ export async function assertLoginIdle(provider, accountId, homes, options = {}) 
   if (holders.length === 0) return;
 
   const label = provider === 'claude' ? 'Claude' : 'Codex';
-  // Restarting only helps where a client's start time can be read.
   const them = holders.length === 1 ? 'it' : 'them';
-  const advice = (options.platform || process.platform) === 'darwin'
-    ? `Close ${them}, and any editor hosting ${them}, then retry. `
-    : `Restart or close ${them} (reload the window for an editor), then retry. `;
   const error = new Error(
     `${label} is still running: ${describeProcesses(holders)}, and may hold this account's login. ` +
-      advice +
+      `Restart or close ${them} (reload the window for an editor), then retry. ` +
       'Turntrail did not renew or change the login.'
   );
   error.code = 'PROVIDER_RUNNING';

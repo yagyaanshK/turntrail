@@ -401,21 +401,35 @@ test('Linux process listing names the running image through /proc, and keeps blo
   assert.deepEqual(unguarded.map((item) => item.pid), [43, 44]);
 });
 
-test('macOS process listing uses the command\'s own path, or finds a bare name on PATH', async () => {
+// The two listings macOS needs, from rows of pid, parent, `comm` and arguments.
+const MAC_PS = (rows) => async (command, args) => {
+  assert.equal(command, 'ps');
+  const names = args.at(-1).includes('comm=');
+  return { stdout: rows.map(([pid, ppid, comm, line]) => names ? `${pid} ${ppid} ${comm}` : ` ${pid} ${line}`).join('\n') };
+};
+
+test('macOS process listing asks the kernel for an agent\'s image, or uses its path, or finds a bare name on PATH', async () => {
   // PATH is colon-separated there, so the lookup is checked against a virtual
   // filesystem rather than a Windows temp directory.
   const present = new Set(['/opt/homebrew/bin/claude']);
+  const asked = [];
   const listed = await listAgentProcesses({
     platform: 'darwin',
     env: { PATH: '/usr/local/bin:/opt/homebrew/bin' },
     access: async (candidate) => {
       if (!present.has(candidate)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     },
-    execFile: PS([
-      '   51  5000 claude          claude',
-      '   52  5000 codex           /Applications/Codex.app/Contents/Resources/codex app-server',
-      '   53  5000 codex           ./codex',
-      '   54  5000 codex           codex'
+    macClients: async (pids) => {
+      asked.push(...pids);
+      return [{ pid: 55, image: '/Users/u/.local/share/claude/versions/2.1.50' }, { pid: 54, image: './codex' }];
+    },
+    execFile: MAC_PS([
+      [51, 5000, 'claude', 'claude'],
+      [52, 5000, '/Applications/Codex.app/Contents/Resources/codex', '/Applications/Codex.app/Contents/Resources/codex app-server'],
+      [53, 5000, './codex', './codex'],
+      [54, 5000, 'codex', 'codex'],
+      [55, 5000, 'claude', 'claude'],
+      [56, 1, '/bin/zsh', '-zsh']
     ])
   });
   const byPid = Object.fromEntries(listed.map((item) => [item.pid, item]));
@@ -423,13 +437,36 @@ test('macOS process listing uses the command\'s own path, or finds a bare name o
   assert.equal(byPid[52].executablePath, '/Applications/Codex.app/Contents/Resources/codex');
   assert.equal(byPid[53].executablePath, '', 'a relative path cannot be placed');
   assert.equal(byPid[54].executablePath, '', 'a name not on PATH stays unknown');
+  assert.equal(byPid[55].executablePath, '/Users/u/.local/share/claude/versions/2.1.50', 'not whichever claude is on PATH');
+  assert.deepEqual(asked, [51, 52, 53, 54, 55], 'only agent processes are looked into');
 
   // The resolved image is what the guard check reads.
   const scanned = [];
   const scanAuthGuard = async (file) => (scanned.push(file), true);
   assert.deepEqual(await unguardedAgentProcesses('claude', listed, { scanAuthGuard }), []);
   assert.deepEqual((await unguardedAgentProcesses('codex', listed, { scanAuthGuard })).map((item) => item.pid), [53, 54]);
-  assert.deepEqual(scanned, ['/opt/homebrew/bin/claude', '/Applications/Codex.app/Contents/Resources/codex']);
+  assert.deepEqual(scanned, ['/opt/homebrew/bin/claude', '/Users/u/.local/share/claude/versions/2.1.50', '/Applications/Codex.app/Contents/Resources/codex']);
+});
+
+test('macOS finds the agents editor extensions start by full path, and names the editor', async () => {
+  const extensions = '/Users/some one/.vscode/extensions';
+  const claude = `${extensions}/anthropic.claude-code-2.1.358-darwin-arm64/resources/native-binary/claude`;
+  const codex = `${extensions}/openai.chatgpt-26.1.0-darwin-arm64/bin/macos-aarch64/codex`;
+  const options = {
+    platform: 'darwin',
+    macClients: async () => [],
+    execFile: MAC_PS([
+      [10, 1, '/Applications/Visual Studio Code.app/Contents/MacOS/Electron', '/Applications/Visual Studio Code.app/Contents/MacOS/Electron'],
+      [11, 10, '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)', 'Code Helper (Plugin): extension-host'],
+      [12, 11, claude, `${claude} --output-format stream-json`],
+      [13, 11, codex, `${codex} app-server`]
+    ])
+  };
+  const listed = await listAgentProcesses(options);
+  assert.deepEqual(matchingAgentProcesses('claude', listed).map((item) => [item.pid, item.executablePath]), [[12, claude]]);
+  assert.deepEqual(matchingAgentProcesses('codex', listed).map((item) => [item.pid, item.executablePath]), [[13, codex]]);
+  assert.equal(classifyAgentProcesses('claude', listed)[0].editor, 'VS Code');
+  assert.equal(classifyAgentProcesses('codex', listed)[0].editor, 'VS Code');
 });
 
 test('a current native client on Linux is proven guarded from its real image', async (t) => {

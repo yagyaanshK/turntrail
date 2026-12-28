@@ -51,10 +51,10 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Run the Keychain tests against the real Keychain
+      - name: Run the tests that use the real Keychain and real processes
         env:
           TURNTRAIL_REAL_KEYCHAIN: '1'
-        run: node --test packages/core/test/claude-keychain.test.js packages/core/test/claude-keychain-real.test.js
+        run: node --test packages/core/test/claude-keychain.test.js packages/core/test/claude-keychain-real.test.js packages/core/test/agent-processes.test.js packages/core/test/idle-login.test.js
 
   package:
     name: Package VSIX

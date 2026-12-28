@@ -356,7 +356,7 @@ builds can stay running through a switch: before refreshing, they re-read the lo
 another process changed it, so they cannot write the previous account back. Turntrail confirms that
 for each running client by finding its vendor's guard in the client's own executable or script,
 checked once per file and remembered by size and date. On Linux the running executable is read from
-`/proc`; on macOS it is the command's own path, or the name found on `PATH`. Open Codex sessions keep the previous account
+`/proc`; on macOS it comes from the kernel. Open Codex sessions keep the previous account
 until their window is reloaded or the Codex app restarts; Claude Code should pick up the new login
 by itself.
 
@@ -381,8 +381,8 @@ revoked or renewed elsewhere while its access-token JWT has not reached its loca
 guarded Codex clients are running, a still-valid access token is checked against the usage endpoint
 without spending the refresh token. When no client is running, Turntrail renews the incoming login
 instead. An expired or rejected access token needs that renewal, so no running client may hold the
-incoming login: a write-back guard is not a lock. On Linux and Windows, clients started since the
-last switch away from that account do not count; on macOS every client must stop first. A passing
+incoming login: a write-back guard is not a lock. Clients started since the last switch away from that
+account do not count. A passing
 access-token check does not guarantee that OpenAI will accept the next renewal. A usage-endpoint `401` is shown as needing repair, with a **Repair
 login** button. It runs the one renewal maintenance would, for that account only, through the same
 per-account lock and renewal log. The renewal either brings the login back or turns the card into

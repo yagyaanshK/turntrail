@@ -61,10 +61,9 @@ cannot be read, or any client while the default home holds a login Turntrail doe
 not put there last. Restarting it, or reloading the editor window that hosts it, is enough once
 another account is active.
 
-**Linux and Windows only for now.** Turntrail reads a client's home and start time from `/proc` on
-Linux, and from the running process itself on Windows (added in 0.18.40). If security software or
-policy stops that read, the client blocks the renewal. Reading them on macOS is not built yet, so
-there every client of the provider must still be stopped before an inactive account is renewed.
+Turntrail reads a client's home and start time from `/proc` on Linux, from the running process itself on
+Windows, and from the kernel (`sysctl`) on macOS. If security software or policy stops that read, the
+client blocks the renewal. Before 0.18.43, every client had to be stopped on macOS.
 
 An active account is never renewed while any client of its provider runs. A try that is held back
 sends nothing, so it is not written to the renewal log.
