@@ -149,6 +149,7 @@ export {
   getClaudeUsage,
   getCodexUsage,
   getCopilotUsage,
+  getAntigravityUsage,
   consumeCodexResetCredit,
   clearQuotaCache,
   recordAuthenticationFailure,
@@ -196,6 +197,11 @@ export {
   fetchCopilotUsage,
   normalizeCopilotUsage
 } from './accounts/copilot.js';
+export {
+  fetchAntigravityUsage,
+  findAgyBinary,
+  normalizeAntigravityUsage
+} from './accounts/antigravity.js';
 export {
   activateClaudeAccount,
   activeClaudeAccountId,

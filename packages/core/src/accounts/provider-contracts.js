@@ -36,6 +36,14 @@ const contracts = {
     stability: 'observed-private',
     credentials: { source: 'editor-github-authentication', scopes: ['user:email'] },
     usage: { url: 'https://api.github.com/copilot_internal/user', schema: 'copilot-user-v1' }
+  },
+  // Antigravity quota is delegated to the official `agy usage --json` CLI;
+  // Turntrail stores no Antigravity credentials.
+  antigravity: {
+    version: 'antigravity-observed-v1',
+    stability: 'observed-cli',
+    credentials: { source: 'agy-cli' },
+    usage: { command: 'agy usage --json', schema: 'antigravity-usage-v1' }
   }
 };
 
@@ -49,7 +57,7 @@ function deepFreeze(value) {
 
 export const PROVIDER_CONTRACTS = deepFreeze(contracts);
 
-const PROVIDER_LABELS = { codex: 'Codex', claude: 'Claude', copilot: 'GitHub Copilot' };
+const PROVIDER_LABELS = { codex: 'Codex', claude: 'Claude', copilot: 'GitHub Copilot', antigravity: 'Antigravity' };
 
 export class ProviderContractError extends Error {
   constructor(provider, operation) {

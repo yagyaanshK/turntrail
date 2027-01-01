@@ -12,6 +12,7 @@ import {
   getClaudeUsage,
   getCodexUsage,
   getCopilotUsage,
+  getAntigravityUsage,
   headlineRemaining,
   identifyCopilotTerminalLogins,
   isClaudeSignedIn,
@@ -48,9 +49,10 @@ Usage:
                         [--no-dedupe] [--since-last-export]
                         [--tool-max-chars <n>] [--system-max-chars <n>] [--cwd <path>]
   turntrail status [--cwd <path>]
-  turntrail accounts [--provider codex|claude|copilot] [--refresh]
+  turntrail accounts [--provider codex|claude|copilot|antigravity] [--refresh]
   turntrail account add <label> [--import]
   turntrail account add-copilot [<github-login>]
+  turntrail account add-antigravity [<label>]
   turntrail account use <id>
   turntrail account remove <id> [--purge]
   turntrail account maintain [--json]
@@ -259,11 +261,17 @@ export async function runCli(argv, io = process, dependencies = {}) {
     }
     const rows = [];
     for (const account of accounts) {
-      const read = provider === 'claude' ? getClaudeUsage : provider === 'copilot' ? getCopilotUsage : getCodexUsage;
+      const read = provider === 'claude'
+        ? getClaudeUsage
+        : provider === 'copilot'
+          ? getCopilotUsage
+          : provider === 'antigravity'
+            ? getAntigravityUsage
+            : getCodexUsage;
       const usage = await read(account.id, { force: Boolean(flags.refresh), offline: !flags.refresh });
-      // Copilot has no stored login to check; a reading that found none says so.
-      const signedIn = provider === 'copilot'
-        ? usage?.error !== 'not-signed-in'
+      // Copilot and Antigravity have no stored login to check; a reading that found none says so.
+      const signedIn = provider === 'copilot' || provider === 'antigravity'
+        ? usage?.error !== 'not-signed-in' && usage?.errorCode !== 'AUTH_EXPIRED'
         : provider === 'claude' ? await isClaudeSignedIn(account.id) : await isSignedIn(account.id);
       rows.push(renderAccountRow(account, usage, signedIn));
     }
@@ -305,6 +313,18 @@ export async function runCli(argv, io = process, dependencies = {}) {
         signedInAt: new Date().toISOString()
       }, accountOptions);
       io.stdout.write(`Added ${account.id} (${entry.login}) using its ${entry.kind} login. Nothing was copied.\n`);
+      return;
+    }
+
+    if (action === 'add-antigravity') {
+      const label = args.slice(1).join(' ').trim() || 'Antigravity';
+      const accountOptions = dependencies.accountOptions || {};
+      const account = await createAccount({ label, provider: 'antigravity' }, accountOptions);
+      await updateAccount(account.id, {
+        loginSource: 'agy-cli',
+        signedInAt: new Date().toISOString()
+      }, accountOptions);
+      io.stdout.write(`Added ${account.id} (${label}) using the official \`agy\` CLI. Nothing was copied.\n`);
       return;
     }
 

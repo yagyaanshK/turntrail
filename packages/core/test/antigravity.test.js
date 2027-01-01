@@ -8,15 +8,18 @@ import {
   antigravityRecordToTurns,
   antigravitySessionId,
   discoverNativeSessions,
+  fetchAntigravityUsage,
   importNativeSession,
   initStore,
+  normalizeAntigravityUsage,
   normalizeNativeProvider,
   normalizeProvider,
   parseWorkspaceUris,
   readAllTurns,
   scanUsage,
   summarizeUsage,
-  USAGE_AGENTS
+  USAGE_AGENTS,
+  validateUsagePayload
 } from '../src/index.js';
 import { loadSqlite } from '../src/adapters/codex-storage.js';
 
@@ -363,5 +366,121 @@ test('scanUsage aggregates Antigravity PLANNER_RESPONSE tokens and deduplicates 
     assert.equal(summary.byProject.find((p) => p.agent === 'antigravity')?.label, path.basename(root));
   } finally {
     await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test('normalizeAntigravityUsage converts weekly and 5h buckets and clamps fractions', () => {
+  const payload = {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            description: 'Synthetic model group',
+            buckets: [
+              {
+                id: 'gemini-weekly',
+                name: 'Weekly Limit Remaining',
+                description: 'Refreshes in 4 days.',
+                window: 'weekly',
+                remaining_fraction: 0.425,
+                reset_time: '2027-01-08T00:00:00Z'
+              },
+              {
+                id: 'gemini-5h',
+                name: '5-Hour Limit Remaining',
+                window: 'five_hour',
+                remaining_fraction: 0,
+                reset_time: '2027-01-01T05:00:00Z'
+              }
+            ]
+          }
+        ]
+      }
+    }
+  };
+  const usage = normalizeAntigravityUsage(payload, { now: '2027-01-01T01:00:00.000Z' });
+  assert.equal(usage.windows.length, 2);
+  assert.equal(usage.limitReached, true);
+  assert.equal(usage.windows[0].key, 'gemini-weekly');
+  assert.equal(usage.windows[0].label, 'Gemini Models · Weekly');
+  assert.equal(usage.windows[0].remainingPercent, 42.5);
+  assert.equal(usage.windows[0].usedPercent, 57.5);
+  assert.equal(usage.windows[0].windowSeconds, 7 * 24 * 60 * 60);
+  assert.equal(usage.windows[1].label, 'Gemini Models · 5h');
+  assert.equal(usage.windows[1].windowSeconds, 5 * 60 * 60);
+  assert.equal(usage.windows[1].exhausted, true);
+  assert.doesNotThrow(() => validateUsagePayload('antigravity', payload, usage));
+});
+
+test('fetchAntigravityUsage maps auth, contract, and missing-binary errors loudly', async () => {
+  const validPayload = {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              {
+                id: 'gemini-weekly',
+                name: 'Weekly Limit Remaining',
+                window: 'weekly',
+                remaining_fraction: 0.8,
+                reset_time: '2027-01-08T00:00:00Z'
+              }
+            ]
+          }
+        ]
+      }
+    }
+  };
+
+  const ok = await fetchAntigravityUsage({
+    agyBinary: '/fake/agy',
+    execFile: async () => ({ stdout: JSON.stringify(validPayload), stderr: '' })
+  });
+  assert.equal(ok.windows[0].remainingPercent, 80);
+  assert.equal(ok.limitReached, false);
+
+  await assert.rejects(
+    () => fetchAntigravityUsage({
+      agyBinary: '/fake/agy',
+      execFile: async () => {
+        const err = new Error('exit 1');
+        err.stderr = 'Error: Please sign in to view account usage.';
+        throw err;
+      }
+    }),
+    (err) => err.code === 'AUTH_EXPIRED'
+  );
+
+  await assert.rejects(
+    () => fetchAntigravityUsage({
+      agyBinary: '/fake/agy',
+      execFile: async () => ({ stdout: '{"status":"SUCCESS","command":{"name":"usage","data":{}}}', stderr: '' })
+    }),
+    (err) => err.code === 'PROVIDER_CONTRACT_CHANGED'
+  );
+
+  await assert.rejects(
+    () => fetchAntigravityUsage({
+      agyBinary: '/fake/agy',
+      execFile: async () => ({ stdout: 'not-json', stderr: '' })
+    }),
+    (err) => err.code === 'PROVIDER_CONTRACT_CHANGED'
+  );
+
+  const emptyHome = await fs.mkdtemp(path.join(os.tmpdir(), 'turntrail-no-agy-'));
+  try {
+    await assert.rejects(
+      () => fetchAntigravityUsage({ home: emptyHome, env: { PATH: '' } }),
+      (err) => err.code === 'CLI_NOT_FOUND'
+    );
+  } finally {
+    await fs.rm(emptyHome, { recursive: true, force: true });
   }
 });
