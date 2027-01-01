@@ -16,7 +16,8 @@ const { classifyAccountHealth, recommendAccount } = require('./account-health.cj
 const PROVIDERS = [
   { id: 'codex', title: 'Codex', noun: 'subscription' },
   { id: 'claude', title: 'Claude Code', noun: 'account' },
-  { id: 'copilot', title: 'GitHub Copilot', noun: 'account' }
+  { id: 'copilot', title: 'GitHub Copilot', noun: 'account' },
+  { id: 'antigravity', title: 'Antigravity', noun: 'account' }
 ];
 
 // Copilot follows the GitHub account chosen in the editor's own Accounts menu,
@@ -55,6 +56,7 @@ class AccountsStore {
     // The Copilot section only appears once Copilot is in use on this machine
     // or an account has been added, so people who do not use it never see it.
     this.copilotDetected = false;
+    this.antigravityDetected = false;
     this.usage = new Map();
     this.activeIds = {};
     this.handoff = undefined;
@@ -71,6 +73,13 @@ class AccountsStore {
     const detected = Boolean(value);
     if (detected === this.copilotDetected) return;
     this.copilotDetected = detected;
+    this.refresh().catch(() => {});
+  }
+
+  setAntigravityDetected(value) {
+    const detected = Boolean(value);
+    if (detected === this.antigravityDetected) return;
+    this.antigravityDetected = detected;
     this.refresh().catch(() => {});
   }
 
@@ -96,12 +105,14 @@ class AccountsStore {
         readCopilotAuth: this.copilot ? (id) => this.copilot.readAuth(id) : undefined
       });
     }
+    if (providerId === 'antigravity') return api.getAntigravityUsage;
     return api.getCodexUsage;
   }
 
   signedInCheck(providerId, api) {
     if (providerId === 'claude') return api.isClaudeSignedIn;
     if (providerId === 'copilot') return (id) => (this.copilot ? this.copilot.isSignedIn(id) : Promise.resolve(false));
+    if (providerId === 'antigravity') return async (id) => Boolean(await api.findAgyBinary()) && this.usage.get(id)?.errorCode !== 'AUTH_EXPIRED';
     return api.isSignedIn;
   }
 
@@ -211,6 +222,7 @@ class AccountsStore {
     for (const provider of PROVIDERS) {
       const accounts = await this.accounts(provider.id);
       if (provider.id === 'copilot' && accounts.length === 0 && !this.copilotDetected) continue;
+      if (provider.id === 'antigravity' && accounts.length === 0 && !this.antigravityDetected) continue;
       if (this.activeIds[provider.id] === undefined && accounts.length > 0) {
         await this.reloadActive(provider.id, accounts);
       }
@@ -598,6 +610,7 @@ function html(webview) {
     --edge-claude: #d97757;
     --edge-codex: var(--vscode-foreground);
     --edge-copilot: var(--vscode-charts-purple, #8957e5);
+    --edge-antigravity: #34a853;
   }
   body.vscode-dark { --edge-codex: #ffffff; }
   body.vscode-light { --edge-codex: #000000; }
@@ -625,6 +638,7 @@ function html(webview) {
   .agent[data-provider="codex"] { --edge: var(--edge-codex); }
   .agent[data-provider="claude"] { --edge: var(--edge-claude); }
   .agent[data-provider="copilot"] { --edge: var(--edge-copilot); }
+  .agent[data-provider="antigravity"] { --edge: var(--edge-antigravity); }
   .agent[data-provider="handoff"] { --edge: var(--vscode-charts-blue, #3794ff); }
   /* Sitting on the border so the rule reads as a titled frame, not a heading
      that happens to be above a box. */
@@ -1200,9 +1214,13 @@ function renderSection(section) {
             '<button class="add adopt" data-act="import" data-provider="' + provider + '">' +
               'Show Copilot usage</button>' +
             '<button class="add" data-act="hideCopilot" data-provider="' + provider + '">Hide</button>'
-          : 'Existing logins are never picked up on their own — adopt the one on this machine, or sign in to another.</div>' +
-            '<button class="add adopt" data-act="import" data-provider="' + provider + '">' +
-              'Use the ' + esc(section.title) + ' login on this machine</button>')
+          : section.id === 'antigravity'
+            ? 'The official <code>agy</code> CLI is installed on this machine. Turntrail reads quota via <code>agy usage --json</code> and stores no Antigravity token.</div>' +
+              '<button class="add adopt" data-act="import" data-provider="' + provider + '">' +
+                'Show Antigravity usage</button>'
+            : 'Existing logins are never picked up on their own — adopt the one on this machine, or sign in to another.</div>' +
+              '<button class="add adopt" data-act="import" data-provider="' + provider + '">' +
+                'Use the ' + esc(section.title) + ' login on this machine</button>')
     : '<div class="pool">' +
         '<div class="pool-top"><span class="pool-title">Account readiness</span>' +
           '<span class="pool-total">' + summary.ready + '/' + summary.count + ' ready</span></div>' +
@@ -1218,8 +1236,8 @@ function renderSection(section) {
     '<span class="agent-name">' + esc(section.title) + '</span>' +
     renderRetention(section.retention) +
     body +
-    // An empty Copilot section already offers every way in, so it stays short.
-    (section.id === 'copilot' && section.rows.length === 0 ? '' :
+    // An empty Copilot or Antigravity section already offers every way in, so it stays short.
+    ((section.id === 'copilot' || section.id === 'antigravity') && section.rows.length === 0 ? '' :
       '<button class="add" data-act="add" data-provider="' + provider + '">+ ' +
         (section.rows.length === 0 ? 'Sign in to a' + article(noun) : 'Add another') + ' ' + noun + '</button>') +
   '</section>';

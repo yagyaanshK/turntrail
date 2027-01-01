@@ -139,6 +139,7 @@ async function activateExtension(context) {
     ...compatibleCommands('importCodexAccount', () => importAccount({ provider: 'codex' })),
     ...compatibleCommands('importClaudeAccount', () => importAccount({ provider: 'claude' })),
     ...compatibleCommands('addCopilotAccount', () => addAccount({ provider: 'copilot' })),
+    ...compatibleCommands('addAntigravityAccount', () => addAccount({ provider: 'antigravity' })),
     ...compatibleCommands('hideCopilotSection', () => hideCopilotSection()),
     ...compatibleCommands('signInAccount', (item) => signInAccount(item)),
     ...compatibleCommands('recoverAccountLogin', (item) => recoverAccountLogin(item)),
@@ -158,11 +159,13 @@ async function activateExtension(context) {
     ...compatibleCommands('discoverGemini', () => discover('gemini')),
     ...compatibleCommands('discoverCursor', () => discover('cursor')),
     ...compatibleCommands('discoverCopilot', () => discover('copilot')),
+    ...compatibleCommands('discoverAntigravity', () => discover('antigravity')),
     ...compatibleCommands('importLatestClaude', () => importLatest('claude')),
     ...compatibleCommands('importLatestCodex', () => importLatest('codex')),
     ...compatibleCommands('importLatestGemini', () => importLatest('gemini')),
     ...compatibleCommands('importLatestCursor', () => importLatest('cursor')),
     ...compatibleCommands('importLatestCopilot', () => importLatest('copilot')),
+    ...compatibleCommands('importLatestAntigravity', () => importLatest('antigravity')),
     ...compatibleCommands('createHandoff', (item) =>
       handoff(item?.target === 'codex' ? 'codex' : 'claude', item?.mode === 'existing' ? 'existing' : 'new')
     ),
@@ -197,6 +200,7 @@ async function activateExtension(context) {
   accountMaintenance.start();
   queueAccountMaintenanceOffer(context);
   refreshCopilotVisibility().catch(() => {});
+  refreshAntigravityVisibility().catch(() => {});
 }
 
 // The Copilot section appears only where Copilot is used: a Copilot CLI login
@@ -216,6 +220,12 @@ async function refreshCopilotVisibility() {
     detected = Boolean(extension) && (await copilotAccounts.editorAccounts()).length > 0;
   }
   accountsProvider.setCopilotDetected(detected);
+}
+
+async function refreshAntigravityVisibility() {
+  const api = await core();
+  const detected = Boolean(await api.findAgyBinary().catch(() => undefined));
+  accountsProvider.setAntigravityDetected(detected);
 }
 
 async function hideCopilotSection() {
@@ -269,9 +279,11 @@ async function accountSessionDiscoveryOptions() {
 // prompt beforehand.
 async function switchAccount(item) {
   if (item?.provider === 'copilot') return explainCopilotSwitch();
+  if (item?.provider === 'antigravity') return explainAntigravitySwitch();
   const account = await resolveAccount(item, { excludeActive: true });
   if (!account) return;
   if (account.provider === 'copilot') return explainCopilotSwitch();
+  if (account.provider === 'antigravity') return explainAntigravitySwitch();
 
   const api = await core();
   let switched;
@@ -400,11 +412,19 @@ function switchResultsDirectory() {
 
 function agentName(provider) {
   if (provider === 'copilot') return 'GitHub Copilot';
+  if (provider === 'antigravity') return 'Antigravity';
   return provider === 'claude' ? 'Claude Code' : 'Codex';
 }
 
 // Copilot reads only the GitHub account picked in the editor's Accounts menu,
 // so that menu - not Turntrail - is where its account is switched.
+async function explainAntigravitySwitch() {
+  vscode.window.showInformationMessage(
+    'Turntrail: Antigravity quota is read from the official `agy` CLI (`agy usage --json`). ' +
+      'Turntrail shows its quota but does not switch, copy, or store Antigravity credentials.'
+  );
+}
+
 async function explainCopilotSwitch() {
   await vscode.window.showInformationMessage(
     'Turntrail: GitHub Copilot uses the GitHub account chosen in the editor\'s Accounts menu (the person icon in the ' +
@@ -700,8 +720,38 @@ async function addAccount(item) {
   const provider = await resolveProvider(item);
   if (!provider) return;
   if (provider === 'copilot') return addCopilotAccount();
+  if (provider === 'antigravity') return addAntigravityAccount();
   const accounts = await accountsProvider.accounts(provider);
   await loginPanel.open({ provider, label: `${agentName(provider)} ${accounts.length + 1}` });
+}
+
+async function addAntigravityAccount() {
+  const api = await core();
+  const binary = await api.findAgyBinary();
+  if (!binary) {
+    vscode.window.showWarningMessage(
+      'Turntrail: Antigravity CLI (`agy`) was not found. Install `agy` and run `agy login` to read quota in the Accounts panel. ' +
+        'Antigravity chats and offline token stats work without the CLI.'
+    );
+    return;
+  }
+  accountsProvider.setAntigravityDetected(true);
+  const existing = await accountsProvider.accounts('antigravity');
+  const account = existing[0] || (await api.createAccount({ label: 'Antigravity', provider: 'antigravity' }));
+  if (!existing[0]) {
+    await api.updateAccount(account.id, {
+      loginSource: 'agy-cli',
+      signedInAt: new Date().toISOString()
+    });
+  }
+  const usage = await withProgress('Reading Antigravity usage', ({ signal }) =>
+    accountsProvider.reloadUsageOne(account.id, 'antigravity', { force: true, signal })
+  );
+  if (usage?.error) {
+    vscode.window.showWarningMessage(`Turntrail: Antigravity usage could not be read — ${usage.error}`);
+  } else {
+    vscode.window.setStatusBarMessage('Turntrail: Antigravity quota updated.', 4000);
+  }
 }
 
 // A Copilot account is a GitHub account signed in to this editor. Adding one
@@ -750,12 +800,13 @@ async function addCopilotAccount() {
 
 // The panel names the agent it was clicked in; the palette has to ask.
 async function resolveProvider(item) {
-  if (item?.provider === 'codex' || item?.provider === 'claude' || item?.provider === 'copilot') return item.provider;
+  if (item?.provider === 'codex' || item?.provider === 'claude' || item?.provider === 'copilot' || item?.provider === 'antigravity') return item.provider;
   const picked = await vscode.window.showQuickPick(
     [
       { label: 'Codex', description: 'ChatGPT subscription or API key', provider: 'codex' },
       { label: 'Claude Code', description: 'Claude Pro, Max, Team or Console account', provider: 'claude' },
-      { label: 'GitHub Copilot', description: 'Usage for a GitHub account signed in to this editor', provider: 'copilot' }
+      { label: 'GitHub Copilot', description: 'Usage for a GitHub account signed in to this editor', provider: 'copilot' },
+      { label: 'Antigravity', description: 'Quota read via the official agy CLI (no token stored)', provider: 'antigravity' }
     ],
     { placeHolder: 'Which agent?' }
   );
@@ -766,6 +817,7 @@ async function importAccount(item) {
   const provider = await resolveProvider(item);
   if (!provider) return;
   if (provider === 'copilot') return addCopilotAccount();
+  if (provider === 'antigravity') return addAntigravityAccount();
 
   const api = await core();
   const claude = provider === 'claude';
