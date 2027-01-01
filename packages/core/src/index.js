@@ -181,6 +181,14 @@ export {
   importCopilotSession
 } from './adapters/copilot.js';
 export {
+  antigravityHome,
+  antigravityRecordToTurns,
+  antigravitySessionId,
+  discoverAntigravitySessions,
+  importAntigravitySession,
+  parseWorkspaceUris
+} from './adapters/antigravity.js';
+export {
   copilotPlan,
   COPILOT_GITHUB_SCOPES,
   COPILOT_USAGE_URL,

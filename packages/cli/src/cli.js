@@ -40,8 +40,8 @@ const HELP = `Turntrail
 Usage:
   turntrail init [--cwd <path>]
   turntrail import --provider <name> [--surface <name>] <file> [--cwd <path>]
-  turntrail discover --provider claude|codex|gemini|cursor|copilot [--all] [--include-subagents] [--cwd <path>]
-  turntrail import-native --provider claude|codex|gemini|cursor|copilot [--last|--session <id>] [--all] [--whole-thread] [--subagent-transcripts] [--force] [--cwd <path>]
+  turntrail discover --provider claude|codex|gemini|cursor|copilot|antigravity [--all] [--include-subagents] [--cwd <path>]
+  turntrail import-native --provider claude|codex|gemini|cursor|copilot|antigravity [--last|--session <id>] [--all] [--whole-thread] [--subagent-transcripts] [--force] [--cwd <path>]
   turntrail run claude|codex|gemini|cursor [-- <native args>] [--cwd <path>]
   turntrail snapshot [--cwd <path>]
   turntrail export --to <target> [--max-chars <n>] [--max-tokens <n>] [--dry-run]
@@ -144,7 +144,7 @@ export async function runCli(argv, io = process, dependencies = {}) {
   }
 
   if (command === 'discover') {
-    if (!flags.provider) throw new Error('discover requires --provider claude|codex|gemini|cursor|copilot');
+    if (!flags.provider) throw new Error('discover requires --provider claude|codex|gemini|cursor|copilot|antigravity');
     const sessions = await discoverNativeSessions(flags.provider, {
       root: cwd,
       all: Boolean(flags.all),
@@ -156,7 +156,7 @@ export async function runCli(argv, io = process, dependencies = {}) {
   }
 
   if (command === 'import-native') {
-    if (!flags.provider) throw new Error('import-native requires --provider claude|codex|gemini|cursor');
+    if (!flags.provider) throw new Error('import-native requires --provider claude|codex|gemini|cursor|copilot|antigravity');
     const result = await importNativeSession(cwd, flags.provider, {
       root: cwd,
       all: Boolean(flags.all),
@@ -619,8 +619,8 @@ function formatTokens(value) {
   return String(Math.round(value));
 }
 
-const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot' };
-const AGENT_SHORT_NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity' };
+const AGENT_SHORT_NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', antigravity: 'Antigravity' };
 
 export function renderUsage(summary, by = 'agent', cost) {
   const span = summary.range.max ? `all time, ${summary.days} days` : `last ${summary.days} days`;
@@ -631,9 +631,11 @@ export function renderUsage(summary, by = 'agent', cost) {
     lines.push(line(header), ...rows.map(line), '');
   };
   const sumOf = (agent, key) => summary.daily.reduce((sum, point) => sum + (point[agent]?.[key] || 0), 0);
-  // Copilot is listed once it has recorded anything, so the report stays as
-  // it was for people who do not use it.
-  const agents = ['claude', 'codex', 'copilot'].filter((agent) => agent !== 'copilot' || sumOf(agent, 'total') > 0 || sumOf(agent, 'credits') > 0);
+  // Copilot and Antigravity are listed once they have recorded anything, so
+  // the report stays as it was for people who do not use them.
+  const agents = ['claude', 'codex', 'copilot', 'antigravity'].filter((agent) => (
+    (agent !== 'copilot' && agent !== 'antigravity') || sumOf(agent, 'total') > 0 || sumOf(agent, 'credits') > 0
+  ));
   if (by === 'day') {
     table(['Day', ...agents.map((agent) => AGENT_NAMES[agent]), ...agents.map((agent) => `${AGENT_SHORT_NAMES[agent]} written`)], summary.daily.map((point) => [
       point.day, ...agents.map((agent) => formatTokens(point[agent].total)), ...agents.map((agent) => formatTokens(point[agent].output))

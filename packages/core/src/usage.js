@@ -8,6 +8,13 @@ import { claudeHome, defaultClaudeHome } from './accounts/claude.js';
 import { codexHome, defaultCodexHome } from './accounts/codex.js';
 import { readCodexThreadNames } from './adapters/codex-index.js';
 import { copilotDataHome, copilotSessionStateDir, isCopilotEventsFile } from './adapters/copilot.js';
+import {
+  antigravityHome,
+  antigravitySessionId,
+  listAntigravityTranscripts,
+  parseWorkspaceUris,
+  readConversationSummaries
+} from './adapters/antigravity.js';
 import { checkCodexStorage, loadSqlite } from './adapters/codex-storage.js';
 import {
   copilotRequests,
@@ -49,8 +56,8 @@ import { isZstdTranscript, openTranscript, zstdSupported } from './adapters/comm
 const INDEX_VERSION = 3;
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 const CLAUDE_RECENT_IDS = 64;
-export const USAGE_AGENTS = ['claude', 'codex', 'copilot'];
-export const USAGE_AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot' };
+export const USAGE_AGENTS = ['claude', 'codex', 'copilot', 'antigravity'];
+export const USAGE_AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity' };
 
 export function usageIndexPath(options = {}) {
   return options.usageIndexPath || path.join(accountsRoot(options), 'usage', 'usage-index.json');
@@ -68,7 +75,8 @@ export async function usageLocations(options = {}) {
     // Copilot CLI keeps one folder per session; only its event log has usage.
     { agent: 'copilot', dir: copilotSessionStateDir(options), account: 'default', include: isCopilotEventsFile },
     { agent: 'copilot', kind: 'copilot-store', path: path.join(copilotDataHome(options), 'session-store.db'), account: 'default' },
-    { agent: 'copilot', kind: 'vscode-chat', account: 'default' }
+    { agent: 'copilot', kind: 'vscode-chat', account: 'default' },
+    { agent: 'antigravity', kind: 'antigravity', dir: antigravityHome(options), account: 'default' }
   ];
   for (const account of accounts) {
     if (account.provider === 'claude') {
@@ -135,7 +143,14 @@ export async function scanUsage(options = {}) {
       await scanCopilotStore(index, location, seen, stats, options);
       continue;
     }
-    const files = location.kind === 'vscode-chat' ? await listVscodeChatFiles(options) : await listJsonl(location.dir, options);
+    const files = location.kind === 'vscode-chat'
+      ? await listVscodeChatFiles(options)
+      : location.kind === 'antigravity'
+        ? await listAntigravityTranscripts(location.dir, options)
+        : await listJsonl(location.dir, options);
+    const antigravitySummaries = location.kind === 'antigravity' && files.length > 0
+      ? await readConversationSummaries(location.dir)
+      : undefined;
     for (const file of files) {
       if (location.include && !location.include(file.path, location.dir)) continue;
       options.signal?.throwIfAborted();
@@ -172,6 +187,14 @@ export async function scanUsage(options = {}) {
       entry.offset += consumed;
       entry.size = file.size;
       entry.mtimeMs = file.mtimeMs;
+      if (antigravitySummaries) {
+        const sessionId = antigravitySessionId(file.path);
+        const summary = antigravitySummaries.get(sessionId);
+        entry.sessionId ||= sessionId;
+        if (summary?.title && String(summary.title).trim()) entry.title = String(summary.title).trim().slice(0, 160);
+        const cwd = parseWorkspaceUris(summary?.workspace_uris)[0];
+        if (cwd) entry.cwd = cwd;
+      }
       index.files[file.path] = entry;
     }
   }
@@ -331,7 +354,39 @@ function classifyResend(entry, at, context, uncached, cached) {
 function parseLine(entry, line) {
   if (entry.agent === 'claude') parseClaudeLine(entry, line);
   else if (entry.agent === 'copilot') parseCopilotLine(entry, line);
+  else if (entry.agent === 'antigravity') parseAntigravityLine(entry, line);
   else parseCodexLine(entry, line);
+}
+
+// Antigravity writes one PLANNER_RESPONSE line per model turn with input,
+// cache-read, and output token counts in `transcript_full.jsonl`.
+function parseAntigravityLine(entry, line) {
+  if (!line.includes('"PLANNER_RESPONSE"') || !line.includes('"output_tokens"')) return;
+  let event;
+  try {
+    event = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (String(event?.type || '').toUpperCase() !== 'PLANNER_RESPONSE' || !event.created_at) return;
+  const id = event.response_id || (Number.isInteger(event.step_index) ? `step-${event.step_index}` : undefined);
+  const recent = (entry.state.recent ||= []);
+  if (id && recent.includes(id)) return;
+  if (id) {
+    recent.push(id);
+    if (recent.length > CLAUDE_RECENT_IDS) recent.shift();
+  }
+  const fresh = num(event.input_tokens);
+  const cacheRead = num(event.cache_read_tokens);
+  const output = num(event.output_tokens);
+  if (fresh === 0 && cacheRead === 0 && output === 0) return;
+  addUsage(entry, event.created_at, event.model, {
+    fresh,
+    cacheWrite: 0,
+    cacheRead,
+    output,
+    ...classifyResend(entry, event.created_at, fresh + cacheRead, fresh, cacheRead)
+  });
 }
 
 // One Claude reply is written as several lines, one per content block, each
