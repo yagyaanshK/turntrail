@@ -60,11 +60,13 @@
     "onCommand:turntrail.discoverCodex",
     "onCommand:turntrail.discoverGemini",
     "onCommand:turntrail.discoverCopilot",
+    "onCommand:turntrail.discoverAntigravity",
     "onCommand:turntrail.discoverCursor",
     "onCommand:turntrail.importLatestClaude",
     "onCommand:turntrail.importLatestCodex",
     "onCommand:turntrail.importLatestGemini",
     "onCommand:turntrail.importLatestCopilot",
+    "onCommand:turntrail.importLatestAntigravity",
     "onCommand:turntrail.importLatestCursor",
     "onCommand:turntrail.handoffToClaudeExisting",
     "onCommand:turntrail.handoffToClaudeNew",
@@ -79,6 +81,7 @@
     "onCommand:turntrail.addCodexAccount",
     "onCommand:turntrail.addClaudeAccount",
     "onCommand:turntrail.addCopilotAccount",
+    "onCommand:turntrail.addAntigravityAccount",
     "onCommand:turntrail.hideCopilotSection",
     "onCommand:turntrail.importCodexAccount",
     "onCommand:turntrail.importClaudeAccount",
@@ -101,11 +104,13 @@
     "onCommand:contextBridge.discoverCodex",
     "onCommand:contextBridge.discoverGemini",
     "onCommand:contextBridge.discoverCopilot",
+    "onCommand:contextBridge.discoverAntigravity",
     "onCommand:contextBridge.discoverCursor",
     "onCommand:contextBridge.importLatestClaude",
     "onCommand:contextBridge.importLatestCodex",
     "onCommand:contextBridge.importLatestGemini",
     "onCommand:contextBridge.importLatestCopilot",
+    "onCommand:contextBridge.importLatestAntigravity",
     "onCommand:contextBridge.importLatestCursor",
     "onCommand:contextBridge.handoffToClaudeExisting",
     "onCommand:contextBridge.handoffToClaudeNew",
@@ -120,6 +125,7 @@
     "onCommand:contextBridge.addCodexAccount",
     "onCommand:contextBridge.addClaudeAccount",
     "onCommand:contextBridge.addCopilotAccount",
+    "onCommand:contextBridge.addAntigravityAccount",
     "onCommand:contextBridge.hideCopilotSection",
     "onCommand:contextBridge.importCodexAccount",
     "onCommand:contextBridge.importClaudeAccount",
@@ -192,6 +198,10 @@
       {
         "command": "turntrail.addCopilotAccount",
         "title": "Turntrail: Add GitHub Copilot Account"
+      },
+      {
+        "command": "turntrail.addAntigravityAccount",
+        "title": "Turntrail: Add Antigravity Account"
       },
       {
         "command": "turntrail.hideCopilotSection",
@@ -298,6 +308,10 @@
         "title": "Turntrail: Discover Copilot Sessions"
       },
       {
+        "command": "turntrail.discoverAntigravity",
+        "title": "Turntrail: Discover Antigravity Sessions"
+      },
+      {
         "command": "turntrail.discoverCursor",
         "title": "Turntrail: Discover Cursor Sessions"
       },
@@ -316,6 +330,10 @@
       {
         "command": "turntrail.importLatestCopilot",
         "title": "Turntrail: Import Latest Copilot Session"
+      },
+      {
+        "command": "turntrail.importLatestAntigravity",
+        "title": "Turntrail: Import Latest Antigravity Session"
       },
       {
         "command": "turntrail.importLatestCursor",
@@ -625,6 +643,9 @@
         },
         {
           "command": "turntrail.discoverCopilot"
+        },
+        {
+          "command": "turntrail.discoverAntigravity"
         },
         {
           "command": "turntrail.createHandoff",

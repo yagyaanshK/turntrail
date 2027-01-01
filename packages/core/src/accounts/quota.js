@@ -11,6 +11,7 @@ import { deadLogin, deadLoginError } from './renewals.js';
 import { claudeApiHeaders } from './claude-oauth.js';
 import { providerFetch } from './http.js';
 import { fetchCopilotUsage } from './copilot.js';
+import { fetchAntigravityUsage } from './antigravity.js';
 import { readCopilotTerminalAuth } from './copilot-logins.js';
 import {
   ProviderContractError,
@@ -253,6 +254,13 @@ export async function getCopilotUsage(accountId, options = {}) {
     return auth ? { githubAccountId: account?.githubAccountId, ...auth } : auth;
   };
   const usage = await getUsage(accountId, read, fetchCopilotUsage, options);
+  await reconcileUsagePlan(accountId, usage, options);
+  return usage;
+}
+
+export async function getAntigravityUsage(accountId, options = {}) {
+  const read = async () => ({ accessToken: 'agy-cli' });
+  const usage = await getUsage(accountId, read, (_auth, opts) => fetchAntigravityUsage(opts), options);
   await reconcileUsagePlan(accountId, usage, options);
   return usage;
 }

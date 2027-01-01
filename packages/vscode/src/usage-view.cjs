@@ -181,6 +181,7 @@ function html(webview) {
     --series-codex: #2a78d6;
     --series-claude: #D97757;
     --series-copilot: #8957e5;
+    --series-antigravity: #188038;
     --surface: var(--vscode-sideBar-background, #f8f8f8);
   }
   body.vscode-dark, body.vscode-high-contrast {
@@ -189,6 +190,7 @@ function html(webview) {
     --series-codex: #3987e5;
     --series-claude: #D97757;
     --series-copilot: #a371f7;
+    --series-antigravity: #34a853;
     --surface: var(--vscode-sideBar-background, #181818);
   }
   * { box-sizing: border-box; }
@@ -208,6 +210,7 @@ function html(webview) {
   .s-codex { background: var(--series-codex); }
   .s-claude { background: var(--series-claude); }
   .s-copilot { background: var(--series-copilot); }
+  .s-antigravity { background: var(--series-antigravity); }
   .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .stat-label { color: var(--dim); font-size: 0.8em; }
   .stat-value { font-size: 1.25em; font-variant-numeric: tabular-nums; }
@@ -305,7 +308,8 @@ const MODEL_COLORS = 4;
 const ALL_AGENTS = [
   { id: 'codex', name: 'Codex', cls: 's-codex', color: 'var(--series-codex)' },
   { id: 'claude', name: 'Claude Code', cls: 's-claude', color: 'var(--series-claude)' },
-  { id: 'copilot', name: 'GitHub Copilot', cls: 's-copilot', color: 'var(--series-copilot)', optional: true }
+  { id: 'copilot', name: 'GitHub Copilot', cls: 's-copilot', color: 'var(--series-copilot)', optional: true },
+  { id: 'antigravity', name: 'Antigravity', cls: 's-antigravity', color: 'var(--series-antigravity)', optional: true }
 ];
 // Copilot only appears once it has recorded something, so people who do not
 // use it see the same two agents as before.

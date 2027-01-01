@@ -12,6 +12,7 @@ import {
   getClaudeUsage,
   getCodexUsage,
   getCopilotUsage,
+  getAntigravityUsage,
   headlineRemaining,
   identifyCopilotTerminalLogins,
   isClaudeSignedIn,
@@ -40,17 +41,18 @@ const HELP = `Turntrail
 Usage:
   turntrail init [--cwd <path>]
   turntrail import --provider <name> [--surface <name>] <file> [--cwd <path>]
-  turntrail discover --provider claude|codex|gemini|cursor|copilot [--all] [--include-subagents] [--cwd <path>]
-  turntrail import-native --provider claude|codex|gemini|cursor|copilot [--last|--session <id>] [--all] [--whole-thread] [--subagent-transcripts] [--force] [--cwd <path>]
+  turntrail discover --provider claude|codex|gemini|cursor|copilot|antigravity [--all] [--include-subagents] [--cwd <path>]
+  turntrail import-native --provider claude|codex|gemini|cursor|copilot|antigravity [--last|--session <id>] [--all] [--whole-thread] [--subagent-transcripts] [--force] [--cwd <path>]
   turntrail run claude|codex|gemini|cursor [-- <native args>] [--cwd <path>]
   turntrail snapshot [--cwd <path>]
   turntrail export --to <target> [--max-chars <n>] [--max-tokens <n>] [--dry-run]
                         [--no-dedupe] [--since-last-export]
                         [--tool-max-chars <n>] [--system-max-chars <n>] [--cwd <path>]
   turntrail status [--cwd <path>]
-  turntrail accounts [--provider codex|claude|copilot] [--refresh]
+  turntrail accounts [--provider codex|claude|copilot|antigravity] [--refresh]
   turntrail account add <label> [--import]
   turntrail account add-copilot [<github-login>]
+  turntrail account add-antigravity [<label>]
   turntrail account use <id>
   turntrail account remove <id> [--purge]
   turntrail account maintain [--json]
@@ -144,7 +146,7 @@ export async function runCli(argv, io = process, dependencies = {}) {
   }
 
   if (command === 'discover') {
-    if (!flags.provider) throw new Error('discover requires --provider claude|codex|gemini|cursor|copilot');
+    if (!flags.provider) throw new Error('discover requires --provider claude|codex|gemini|cursor|copilot|antigravity');
     const sessions = await discoverNativeSessions(flags.provider, {
       root: cwd,
       all: Boolean(flags.all),
@@ -156,7 +158,7 @@ export async function runCli(argv, io = process, dependencies = {}) {
   }
 
   if (command === 'import-native') {
-    if (!flags.provider) throw new Error('import-native requires --provider claude|codex|gemini|cursor');
+    if (!flags.provider) throw new Error('import-native requires --provider claude|codex|gemini|cursor|copilot|antigravity');
     const result = await importNativeSession(cwd, flags.provider, {
       root: cwd,
       all: Boolean(flags.all),
@@ -259,11 +261,17 @@ export async function runCli(argv, io = process, dependencies = {}) {
     }
     const rows = [];
     for (const account of accounts) {
-      const read = provider === 'claude' ? getClaudeUsage : provider === 'copilot' ? getCopilotUsage : getCodexUsage;
+      const read = provider === 'claude'
+        ? getClaudeUsage
+        : provider === 'copilot'
+          ? getCopilotUsage
+          : provider === 'antigravity'
+            ? getAntigravityUsage
+            : getCodexUsage;
       const usage = await read(account.id, { force: Boolean(flags.refresh), offline: !flags.refresh });
-      // Copilot has no stored login to check; a reading that found none says so.
-      const signedIn = provider === 'copilot'
-        ? usage?.error !== 'not-signed-in'
+      // Copilot and Antigravity have no stored login to check; a reading that found none says so.
+      const signedIn = provider === 'copilot' || provider === 'antigravity'
+        ? usage?.error !== 'not-signed-in' && usage?.errorCode !== 'AUTH_EXPIRED'
         : provider === 'claude' ? await isClaudeSignedIn(account.id) : await isSignedIn(account.id);
       rows.push(renderAccountRow(account, usage, signedIn));
     }
@@ -305,6 +313,18 @@ export async function runCli(argv, io = process, dependencies = {}) {
         signedInAt: new Date().toISOString()
       }, accountOptions);
       io.stdout.write(`Added ${account.id} (${entry.login}) using its ${entry.kind} login. Nothing was copied.\n`);
+      return;
+    }
+
+    if (action === 'add-antigravity') {
+      const label = args.slice(1).join(' ').trim() || 'Antigravity';
+      const accountOptions = dependencies.accountOptions || {};
+      const account = await createAccount({ label, provider: 'antigravity' }, accountOptions);
+      await updateAccount(account.id, {
+        loginSource: 'agy-cli',
+        signedInAt: new Date().toISOString()
+      }, accountOptions);
+      io.stdout.write(`Added ${account.id} (${label}) using the official \`agy\` CLI. Nothing was copied.\n`);
       return;
     }
 
@@ -619,8 +639,8 @@ function formatTokens(value) {
   return String(Math.round(value));
 }
 
-const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot' };
-const AGENT_SHORT_NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' };
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity' };
+const AGENT_SHORT_NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', antigravity: 'Antigravity' };
 
 export function renderUsage(summary, by = 'agent', cost) {
   const span = summary.range.max ? `all time, ${summary.days} days` : `last ${summary.days} days`;
@@ -631,9 +651,11 @@ export function renderUsage(summary, by = 'agent', cost) {
     lines.push(line(header), ...rows.map(line), '');
   };
   const sumOf = (agent, key) => summary.daily.reduce((sum, point) => sum + (point[agent]?.[key] || 0), 0);
-  // Copilot is listed once it has recorded anything, so the report stays as
-  // it was for people who do not use it.
-  const agents = ['claude', 'codex', 'copilot'].filter((agent) => agent !== 'copilot' || sumOf(agent, 'total') > 0 || sumOf(agent, 'credits') > 0);
+  // Copilot and Antigravity are listed once they have recorded anything, so
+  // the report stays as it was for people who do not use them.
+  const agents = ['claude', 'codex', 'copilot', 'antigravity'].filter((agent) => (
+    (agent !== 'copilot' && agent !== 'antigravity') || sumOf(agent, 'total') > 0 || sumOf(agent, 'credits') > 0
+  ));
   if (by === 'day') {
     table(['Day', ...agents.map((agent) => AGENT_NAMES[agent]), ...agents.map((agent) => `${AGENT_SHORT_NAMES[agent]} written`)], summary.daily.map((point) => [
       point.day, ...agents.map((agent) => formatTokens(point[agent].total)), ...agents.map((agent) => formatTokens(point[agent].output))

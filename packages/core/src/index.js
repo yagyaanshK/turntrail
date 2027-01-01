@@ -149,6 +149,7 @@ export {
   getClaudeUsage,
   getCodexUsage,
   getCopilotUsage,
+  getAntigravityUsage,
   consumeCodexResetCredit,
   clearQuotaCache,
   recordAuthenticationFailure,
@@ -181,6 +182,14 @@ export {
   importCopilotSession
 } from './adapters/copilot.js';
 export {
+  antigravityHome,
+  antigravityRecordToTurns,
+  antigravitySessionId,
+  discoverAntigravitySessions,
+  importAntigravitySession,
+  parseWorkspaceUris
+} from './adapters/antigravity.js';
+export {
   copilotPlan,
   COPILOT_GITHUB_SCOPES,
   COPILOT_USAGE_URL,
@@ -188,6 +197,11 @@ export {
   fetchCopilotUsage,
   normalizeCopilotUsage
 } from './accounts/copilot.js';
+export {
+  fetchAntigravityUsage,
+  findAgyBinary,
+  normalizeAntigravityUsage
+} from './accounts/antigravity.js';
 export {
   activateClaudeAccount,
   activeClaudeAccountId,
